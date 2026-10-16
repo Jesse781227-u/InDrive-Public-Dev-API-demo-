@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102a43">
+  <title>Driver location | Ride &amp; Delivery Platform</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      color: #102a43;
+      background: #f4f7fa;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    .topbar { height: 4px; background: #14b8a6; }
+    main { width: min(100% - 2rem, 46rem); margin: 4.5rem auto; }
+    .brand { margin: 0 0 2rem; color: #486581; font-size: .8rem; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
+    .card { padding: clamp(1.5rem, 5vw, 2.5rem); border: 1px solid #d9e2ec; border-radius: 14px; background: #fff; box-shadow: 0 16px 40px rgb(16 42 67 / 7%); }
+    .eyebrow { margin: 0 0 .7rem; color: #0f766e; font-size: .75rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(1.8rem, 6vw, 2.35rem); letter-spacing: -.035em; line-height: 1.15; }
+    .intro { max-width: 38rem; margin: .9rem 0 1.8rem; color: #486581; font-size: 1rem; line-height: 1.65; }
+    .fields { display: grid; gap: 1.15rem; }
+    label { display: block; margin-bottom: .45rem; font-size: .88rem; font-weight: 650; }
+    input { display: block; width: 100%; min-height: 2.9rem; padding: .7rem .8rem; border: 1px solid #bcccdc; border-radius: 7px; background: #fff; color: #102a43; font: inherit; }
+    input:focus-visible, button:focus-visible { outline: 3px solid #80e3d7; outline-offset: 2px; border-color: #0f766e; }
+    .hint { margin: .4rem 0 0; color: #627d98; font-size: .78rem; line-height: 1.5; }
+    button { display: inline-flex; align-items: center; justify-content: center; min-height: 3rem; margin-top: 1.5rem; padding: .7rem 1.15rem; border: 0; border-radius: 7px; background: #0f766e; color: #fff; font: inherit; font-weight: 650; cursor: pointer; transition: background .15s ease; }
+    button:hover:not(:disabled) { background: #115e59; }
+    button:disabled { cursor: wait; opacity: .68; }
+    .result { min-height: 2rem; margin: 1.25rem 0 0; padding: 0; color: #334e68; font: .82rem/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
+    @media (max-width: 560px) { main { margin: 2.5rem auto; } button { width: 100%; } }
+  </style>
+</head>
+<body>
+  <div class="topbar" aria-hidden="true"></div>
+  <main>
+    <p class="brand">Ride &amp; Delivery Platform</p>
+    <section class="card" aria-labelledby="page-title">
+      <p class="eyebrow">Driver tools</p>
+      <h1 id="page-title">Share current location</h1>
+      <p class="intro">Send one location reading for an assigned ride. Reports are device-reported and validated for freshness and reported accuracy; the API does not verify the sensor source.</p>
+      <div class="fields">
+        <div>
+          <label for="base">API base URL</label>
+          <input id="base" value="" autocomplete="url" placeholder="https://api.example.com" aria-describedby="base-hint">
+          <p class="hint" id="base-hint">Location access requires HTTPS or localhost.</p>
+        </div>
+        <div>
+          <label for="ride">Assigned ride ID</label>
+          <input id="ride" autocomplete="off" spellcheck="false">
+        </div>
+        <div>
+          <label for="token">One-time device credential</label>
+          <input id="token" type="password" autocomplete="off" spellcheck="false" aria-describedby="token-hint">
+          <p class="hint" id="token-hint">Cleared before the location request begins. Use only on the authorized device.</p>
+        </div>
+      </div>
+      <button id="send" type="button">Share current location</button>
+      <pre id="result" class="result" role="status" aria-live="polite"></pre>
+    </section>
+  </main>
+  <script>
+    const button = document.getElementById("send");
+    const result = document.getElementById("result");
+    button.addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        result.textContent = "This browser does not provide geolocation.";
+        return;
+      }
+      const token = document.getElementById("token").value.trim();
+      const ride = document.getElementById("ride").value.trim();
+      const base = document.getElementById("base").value.trim().replace(/\/+$/, "");
+      if (!token || !ride || !base) {
+        result.textContent = "Enter the API base URL, assigned ride ID, and device token.";
+        return;
+      }
+      document.getElementById("token").value = "";
+      button.disabled = true;
+      result.textContent = "Waiting for a permitted device location reading…";
+      navigator.geolocation.getCurrentPosition(async position => {
+        const body = {
+          update_id: crypto.randomUUID(),
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          accuracy_meters: position.coords.accuracy,
+          observed_at: new Date(position.timestamp).toISOString()
+        };
+        try {
+          const response = await fetch(`${base}/v1/rides/${encodeURIComponent(ride)}/location`, {
+            method: "POST",
+            headers: {
+              "Authorization": `DriverDevice ${token}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify(body)
+          });
+          result.textContent = `${response.status} ${response.statusText}\n${JSON.stringify(await response.json(), null, 2)}`;
+        } catch (error) {
+          result.textContent = `Request failed: ${error.message}`;
+        } finally {
+          button.disabled = false;
+        }
+      }, error => {
+        result.textContent = `No location reading received: ${error.message}`;
+        button.disabled = false;
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    });
+  </script>
+</body>
+</html>

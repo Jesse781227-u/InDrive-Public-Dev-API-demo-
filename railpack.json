@@ -1,0 +1,5 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "provider": "python",
+  "startCommand": "gunicorn --bind 0.0.0.0:${PORT} 'bolt_sandbox:create_app()'"
+}

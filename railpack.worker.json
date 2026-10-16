@@ -1,0 +1,5 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "provider": "python",
+  "startCommand": "python -m flask --app bolt_sandbox:create_app worker"
+}

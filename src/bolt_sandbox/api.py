@@ -1,0 +1,1885 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import math
+import re
+import secrets
+import uuid
+from datetime import date, datetime, time, timedelta, timezone
+from functools import wraps
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from flask import Blueprint, current_app, g, jsonify, request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from bolt_sandbox.auth import Principal, enforce_rate_limit, require_device_scope, require_scope
+from bolt_sandbox.crypto import decrypt, encrypt, guest_token_digest
+from bolt_sandbox.db import (
+    Delivery,
+    DeliveryQuote,
+    DeliveryTransition,
+    Driver,
+    DriverDeviceCredential,
+    Event,
+    GuestAction,
+    Product,
+    Ride,
+    RideDriverStatusUpdate,
+    RideDriverAssignment,
+    RideEstimate,
+    RideLocationUpdate,
+    RideTransition,
+    utcnow,
+)
+from bolt_sandbox.delivery_states import (
+    DeliveryActor,
+    DeliveryStatus,
+    InvalidDeliveryTransition,
+    validate_delivery_transition,
+)
+from bolt_sandbox.errors import ApiError
+from bolt_sandbox.repository import (
+    claim_idempotency,
+    complete_idempotency,
+    consume_quote,
+    emit_event,
+    new_public_id,
+    schedule_job,
+)
+from bolt_sandbox.ride_states import (
+    InvalidRideTransition,
+    RideActor,
+    RideMode,
+    RideStatus,
+    initial_ride_status,
+    validate_ride_transition,
+)
+
+api = Blueprint("api", __name__, url_prefix="/v1")
+_PHONE = re.compile(r"^\+[1-9][0-9]{7,14}$")
+_RFC3339_INSTANT = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$"
+)
+
+
+def _json_object() -> dict[str, Any]:
+    if not request.is_json:
+        raise ApiError(400, "invalid_json", "A JSON request body is required.")
+    value = request.get_json(silent=True)
+    if not isinstance(value, dict):
+        raise ApiError(400, "invalid_json", "The JSON body must be an object.")
+    return value
+
+
+def _required_string(value: Any, field: str, maximum: int = 500) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise ApiError(422, "invalid_field", f"{field} must be a non-empty string.", field=field)
+    return value.strip()
+
+
+def _optional_string(value: Any, field: str, maximum: int = 500) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > maximum:
+        raise ApiError(422, "invalid_field", f"{field} must be a string no longer than {maximum} characters.", field=field)
+    return value.strip() or None
+
+
+def _point(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ApiError(422, "invalid_field", f"{field} must be an object.", field=field)
+    latitude, longitude = value.get("latitude"), value.get("longitude")
+    if (
+        isinstance(latitude, bool)
+        or isinstance(longitude, bool)
+        or not isinstance(latitude, (int, float))
+        or not isinstance(longitude, (int, float))
+        or not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        raise ApiError(422, "invalid_field", f"{field} coordinates are invalid.", field=field)
+    return {
+        "latitude": round(float(latitude), 6),
+        "longitude": round(float(longitude), 6),
+        "address": _optional_string(value.get("address"), f"{field}.address", 300),
+    }
+
+
+def _operator_pricebook(product: Product) -> tuple[int, int, str]:
+    pricebook = product.capabilities.get("pricebook")
+    if not isinstance(pricebook, dict):
+        raise ApiError(
+            503,
+            "pricing_unconfigured",
+            "No operator-configured pricebook is available for this product.",
+        )
+    minimum = pricebook.get("minimum_minor")
+    maximum = pricebook.get("maximum_minor")
+    source = pricebook.get("source")
+    if (
+        isinstance(minimum, bool)
+        or not isinstance(minimum, int)
+        or isinstance(maximum, bool)
+        or not isinstance(maximum, int)
+        or minimum < 0
+        or maximum < minimum
+        or source not in {"operator_configured", "test_fixture"}
+        or (source == "test_fixture" and product.environment != "test")
+    ):
+        raise ApiError(503, "pricing_unconfigured", "The product pricebook configuration is invalid.")
+    return minimum, maximum, source
+
+
+def _get_product(session: Session, public_id: Any, service_type: str, environment: str) -> Product:
+    if not isinstance(public_id, str):
+        raise ApiError(422, "invalid_field", "product_id is required.", field="product_id")
+    product = session.scalar(
+        select(Product).where(
+            Product.public_id == public_id,
+            Product.environment == environment,
+            Product.service_type == service_type,
+            Product.active.is_(True),
+        )
+    )
+    if product is None:
+        raise ApiError(404, "resource_not_found", "The requested product could not be found.", field="product_id")
+    return product
+
+
+def _date(value: Any, field: str) -> date:
+    try:
+        if not isinstance(value, str):
+            raise ValueError()
+        return date.fromisoformat(value)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", f"{field} must be an ISO date.", field=field) from error
+
+
+def _zone(value: Any, field: str) -> ZoneInfo:
+    try:
+        if not isinstance(value, str):
+            raise ValueError()
+        return ZoneInfo(value)
+    except (ValueError, ZoneInfoNotFoundError) as error:
+        raise ApiError(422, "invalid_field", f"{field} must be a valid IANA time zone.", field=field) from error
+
+
+def _parse_fixed_time(value: Any, timezone_name: Any, product: Product) -> datetime:
+    if not isinstance(value, str):
+        raise ApiError(422, "invalid_field", "pickup_at must be RFC 3339 with a UTC offset.", field="pickup_at")
+    try:
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "pickup_at must be RFC 3339 with a UTC offset.", field="pickup_at") from error
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise ApiError(422, "invalid_field", "pickup_at must include a UTC offset.", field="pickup_at")
+    zone = _zone(timezone_name or product.timezone_name, "timezone")
+    localized = instant.astimezone(zone)
+    if localized.utcoffset() != instant.utcoffset():
+        raise ApiError(422, "invalid_field", "pickup_at offset does not match timezone.", field="pickup_at")
+    _validate_schedule_window(instant.astimezone(timezone.utc), product)
+    return instant.astimezone(timezone.utc)
+
+
+def _validate_schedule_window(instant: datetime, product: Product) -> None:
+    policy = product.capabilities.get("synthetic_policy", {})
+    now = utcnow()
+    lead = int(policy.get("min_schedule_lead_minutes", 30))
+    horizon = int(policy.get("max_schedule_days", 30))
+    if instant < now + timedelta(minutes=lead) or instant > now + timedelta(days=horizon):
+        raise ApiError(422, "schedule_out_of_policy", "The requested time is outside the configured synthetic booking window.", field="pickup_at")
+
+
+def _validate_flexible_date(booked_date: date, timezone_name: str, product: Product) -> None:
+    zone = _zone(timezone_name, "timezone")
+    local_today = utcnow().astimezone(zone).date()
+    horizon = int(product.capabilities.get("synthetic_policy", {}).get("max_schedule_days", 30))
+    if booked_date < local_today or booked_date > local_today + timedelta(days=horizon):
+        raise ApiError(422, "schedule_out_of_policy", "The requested date is outside the configured synthetic booking window.", field="booked_local_date")
+
+
+def _select_local_time(
+    requested_date: date,
+    local_time_value: Any,
+    zone: ZoneInfo,
+    utc_offset: Any,
+) -> tuple[datetime, int]:
+    try:
+        local_time = time.fromisoformat(local_time_value)
+    except (TypeError, ValueError) as error:
+        raise ApiError(422, "invalid_field", "local_time must be an ISO local time.", field="local_time") from error
+    if local_time.tzinfo is not None:
+        raise ApiError(422, "invalid_field", "local_time must not include an offset; use utc_offset separately.", field="local_time")
+    naive = datetime.combine(requested_date, local_time)
+    candidates = [
+        naive.replace(tzinfo=zone, fold=fold)
+        for fold in (0, 1)
+        if naive.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) == naive
+    ]
+    unique_offsets = {candidate.utcoffset() for candidate in candidates}
+    if not candidates:
+        raise ApiError(422, "nonexistent_local_time", "The local time does not exist in this time zone.", field="local_time")
+    if len(unique_offsets) > 1 and utc_offset is None:
+        raise ApiError(422, "ambiguous_local_time", "Provide utc_offset to disambiguate this local time.", field="utc_offset")
+    selected = candidates[0]
+    if utc_offset is not None:
+        if not isinstance(utc_offset, str) or not re.fullmatch(r"[+-]\d{2}:\d{2}", utc_offset):
+            raise ApiError(422, "invalid_field", "utc_offset must use ±HH:MM.", field="utc_offset")
+        sign = 1 if utc_offset[0] == "+" else -1
+        hours, minutes = map(int, utc_offset[1:].split(":"))
+        offset = timedelta(minutes=sign * (hours * 60 + minutes))
+        matches = [candidate for candidate in candidates if candidate.utcoffset() == offset]
+        if not matches:
+            raise ApiError(422, "invalid_field", "utc_offset does not match the selected time zone.", field="utc_offset")
+        selected = matches[0]
+    return selected.astimezone(timezone.utc), int(selected.utcoffset().total_seconds())
+
+
+def _gps_timestamp(value: Any) -> datetime:
+    if not isinstance(value, str) or not _RFC3339_INSTANT.fullmatch(value):
+        raise ApiError(422, "invalid_location", "observed_at must be RFC 3339 with a UTC offset.", field="observed_at")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ApiError(422, "invalid_location", "observed_at must be RFC 3339 with a UTC offset.", field="observed_at") from error
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ApiError(422, "invalid_location", "observed_at must include a UTC offset.", field="observed_at")
+    return parsed.astimezone(timezone.utc)
+
+
+def _timestamp(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _ride_data(ride: Ride) -> dict[str, Any]:
+    return {
+        "id": ride.public_id,
+        "service_type": "ride",
+        "booking_mode": ride.booking_mode,
+        "status": ride.status,
+        "requester": ride.requester,
+        "passenger": ride.passenger,
+        "pickup": ride.pickup,
+        "dropoff": ride.dropoff,
+        "stops": ride.stops,
+        "pickup_at": _timestamp(ride.pickup_at),
+        "booked_local_date": ride.booked_local_date.isoformat() if ride.booked_local_date else None,
+        "timezone": ride.timezone_name,
+        "fare": {
+            "minimum": ride.fare_minimum,
+            "maximum": ride.fare_maximum,
+            "currency": ride.currency,
+            "source": ride.pricing_source,
+        },
+        "route": {
+            "distance_meters": None,
+            "duration_seconds": None,
+            "source": ride.routing_source,
+        },
+        "environment": ride.environment,
+        "created_at": _timestamp(ride.created_at),
+        "updated_at": _timestamp(ride.updated_at),
+    }
+
+
+def _delivery_data(delivery: Delivery) -> dict[str, Any]:
+    return {
+        "id": delivery.public_id,
+        "service_type": "delivery",
+        "status": delivery.status,
+        "requester": delivery.requester,
+        "sender": delivery.sender,
+        "recipient": delivery.recipient,
+        "pickup": delivery.pickup,
+        "dropoff": delivery.dropoff,
+        "package": delivery.package,
+        "fare": {
+            "minimum": delivery.fare_minimum,
+            "maximum": delivery.fare_maximum,
+            "currency": delivery.currency,
+            "source": delivery.pricing_source,
+        },
+        "route": {
+            "distance_meters": None,
+            "duration_seconds": None,
+            "source": delivery.routing_source,
+        },
+        "environment": delivery.environment,
+        "created_at": _timestamp(delivery.created_at),
+        "updated_at": _timestamp(delivery.updated_at),
+    }
+
+
+def _ride_event_data(ride: Ride) -> dict[str, Any]:
+    return {
+        "id": ride.public_id,
+        "service_type": "ride",
+        "booking_mode": ride.booking_mode,
+        "status": ride.status,
+        "pickup_at": _timestamp(ride.pickup_at),
+        "booked_local_date": ride.booked_local_date.isoformat() if ride.booked_local_date else None,
+        "timezone": ride.timezone_name,
+        "environment": ride.environment,
+    }
+
+
+def _delivery_event_data(delivery: Delivery) -> dict[str, Any]:
+    return {
+        "id": delivery.public_id,
+        "service_type": "delivery",
+        "status": delivery.status,
+        "environment": delivery.environment,
+    }
+
+
+def _response_body(data: dict[str, Any]) -> dict[str, Any]:
+    return {"data": data}
+
+
+def _encode_event_cursor(
+    event: Event,
+    resource_type: str | None,
+    event_type: str | None,
+) -> str:
+    payload = json.dumps(
+        {
+            "application_id": str(event.application_id),
+            "environment": event.environment,
+            "created_at": _timestamp(event.created_at),
+            "id": event.public_id,
+            "resource_type": resource_type,
+            "event_type": event_type,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    pepper = current_app.config["CREDENTIAL_PEPPER"].encode()
+    signature = hmac.new(pepper, payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(payload + signature).decode().rstrip("=")
+
+
+def _encode_product_cursor(public_id: str, principal: Principal, service_type: str | None) -> str:
+    payload = json.dumps(
+        {
+            "application_id": str(principal.application_id),
+            "environment": principal.environment,
+            "service_type": service_type,
+            "last_id": public_id,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    signature = hmac.new(current_app.config["CREDENTIAL_PEPPER"].encode(), payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(payload + signature).decode().rstrip("=")
+
+
+def _decode_product_cursor(cursor: str, principal: Principal, service_type: str | None) -> str:
+    try:
+        if len(cursor) > 2048:
+            raise ValueError()
+        packed = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        payload, signature = packed[:-32], packed[-32:]
+        expected = hmac.new(current_app.config["CREDENTIAL_PEPPER"].encode(), payload, hashlib.sha256).digest()
+        decoded = json.loads(payload)
+        if (
+            not hmac.compare_digest(signature, expected)
+            or decoded["application_id"] != str(principal.application_id)
+            or decoded["environment"] != principal.environment
+            or decoded["service_type"] != service_type
+            or not isinstance(decoded["last_id"], str)
+        ):
+            raise ValueError()
+        return decoded["last_id"]
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ApiError(400, "invalid_cursor", "The product cursor is invalid for this application or filter.") from error
+
+
+def _decode_event_cursor(
+    cursor: str,
+    principal: Principal,
+    resource_type: str | None,
+    event_type: str | None,
+) -> tuple[datetime, str]:
+    try:
+        if len(cursor) > 2048:
+            raise ValueError()
+        packed = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        payload, signature = packed[:-32], packed[-32:]
+        expected = hmac.new(
+            current_app.config["CREDENTIAL_PEPPER"].encode(),
+            payload,
+            hashlib.sha256,
+        ).digest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError()
+        decoded = json.loads(payload)
+        if (
+            decoded["application_id"] != str(principal.application_id)
+            or decoded["environment"] != principal.environment
+            or decoded["resource_type"] != resource_type
+            or decoded["event_type"] != event_type
+        ):
+            raise ValueError()
+        timestamp = datetime.fromisoformat(decoded["created_at"].replace("Z", "+00:00"))
+        return timestamp, decoded["id"]
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ApiError(400, "invalid_cursor", "The event cursor is invalid for this application.") from error
+
+
+def _encode_ride_cursor(ride: Ride, principal: Principal) -> str:
+    payload = json.dumps(
+        {
+            "application_id": str(principal.application_id),
+            "environment": principal.environment,
+            "created_at": _timestamp(ride.created_at),
+            "id": ride.public_id,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    signature = hmac.new(current_app.config["CREDENTIAL_PEPPER"].encode(), payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(payload + signature).decode().rstrip("=")
+
+
+def _decode_ride_cursor(cursor: str, principal: Principal) -> tuple[datetime, str]:
+    try:
+        if len(cursor) > 2048:
+            raise ValueError()
+        packed = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        payload, signature = packed[:-32], packed[-32:]
+        expected = hmac.new(
+            current_app.config["CREDENTIAL_PEPPER"].encode(),
+            payload,
+            hashlib.sha256,
+        ).digest()
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError()
+        decoded = json.loads(payload)
+        if (
+            decoded["application_id"] != str(principal.application_id)
+            or decoded["environment"] != principal.environment
+            or not isinstance(decoded["id"], str)
+        ):
+            raise ValueError()
+        created_at = datetime.fromisoformat(decoded["created_at"].replace("Z", "+00:00"))
+        if created_at.tzinfo is None:
+            raise ValueError()
+        return created_at, decoded["id"]
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ApiError(400, "invalid_cursor", "The ride cursor is invalid for this application.") from error
+
+
+def _mutation(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if request.method in {"POST", "PATCH", "DELETE"} and request.path.startswith("/v1/"):
+            principal = getattr(g, "principal", None)
+            if principal is not None and principal.environment != "test":
+                raise ApiError(403, "environment_read_only", "Mutations are disabled outside the test environment.")
+        return view(*args, **kwargs)
+    return wrapped
+
+
+@api.get("/products")
+@require_scope("products:read")
+def list_products():
+    principal = g.principal
+    service_type = request.args.get("service_type")
+    if service_type not in (None, "ride", "delivery"):
+        raise ApiError(422, "invalid_field", "service_type must be ride or delivery.", field="service_type")
+    cursor = request.args.get("cursor")
+    limit_text = request.args.get("limit", "20")
+    try:
+        limit = min(max(int(limit_text), 1), 100)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "limit must be an integer.", field="limit") from error
+    with Session(current_app.extensions["database_engine"]) as session:
+        query = select(Product).where(
+            Product.environment == principal.environment,
+            Product.active.is_(True),
+        )
+        if service_type:
+            query = query.where(Product.service_type == service_type)
+        if cursor:
+            last_id = _decode_product_cursor(cursor, principal, service_type)
+            query = query.where(Product.public_id > last_id)
+        products = session.scalars(query.order_by(Product.public_id).limit(limit + 1)).all()
+        has_more = len(products) > limit
+        products = products[:limit]
+        data = [
+            {
+                "id": p.public_id,
+                "service_type": p.service_type,
+                "display_name": p.display_name,
+                "capabilities": p.capabilities,
+                "service_area": {"timezone": p.timezone_name},
+                "currency": p.currency,
+                "availability": "unconfigured",
+                "availability_source": "no_dispatch_provider",
+                "environment": p.environment,
+            }
+            for p in products
+        ]
+        next_cursor = (
+            _encode_product_cursor(products[-1].public_id, principal, service_type)
+            if has_more and products
+            else None
+        )
+    return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
+
+
+@api.get("/events")
+@require_scope("events:read")
+def list_events():
+    principal = g.principal
+    limit_text = request.args.get("limit", "20")
+    try:
+        limit = min(max(int(limit_text), 1), 100)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "limit must be an integer.", field="limit") from error
+    resource_type = request.args.get("resource_type")
+    if resource_type not in (None, "ride", "delivery"):
+        raise ApiError(422, "invalid_field", "resource_type must be ride or delivery.", field="resource_type")
+    event_type = request.args.get("event_type")
+    with Session(current_app.extensions["database_engine"]) as session:
+        query = select(Event).where(
+            Event.application_id == principal.application_id,
+            Event.environment == principal.environment,
+        )
+        if resource_type:
+            query = query.where(Event.resource_type == resource_type)
+        if event_type:
+            query = query.where(Event.event_type == event_type)
+        cursor = request.args.get("cursor")
+        if cursor:
+            created_at, public_id = _decode_event_cursor(cursor, principal, resource_type, event_type)
+            query = query.where(
+                (Event.created_at < created_at)
+                | ((Event.created_at == created_at) & (Event.public_id < public_id))
+            )
+        events = session.scalars(query.order_by(Event.created_at.desc(), Event.public_id.desc()).limit(limit + 1)).all()
+        has_more = len(events) > limit
+        events = events[:limit]
+        data = [
+            {
+                "id": event.public_id,
+                "type": event.event_type,
+                "created_at": _timestamp(event.created_at),
+                "environment": event.environment,
+                "resource_type": event.resource_type,
+                "resource_id": event.resource_id,
+                "sequence": event.sequence,
+                "data": event.data,
+            }
+            for event in events
+        ]
+        next_cursor = _encode_event_cursor(events[-1], resource_type, event_type) if has_more and events else None
+    return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
+
+
+@api.post("/ride-estimates")
+@require_scope("ride_estimates:write")
+@_mutation
+def create_ride_estimate():
+    body = _json_object()
+    if "scenario" in body:
+        raise ApiError(422, "invalid_field", "Ride scenarios are test fixtures and are not accepted by the API.", field="scenario")
+    product_id = _required_string(body.get("product_id"), "product_id", 64)
+    mode_value = body.get("booking_mode")
+    try:
+        mode = RideMode(mode_value)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "booking_mode is invalid.", field="booking_mode") from error
+    pickup, dropoff = _point(body.get("pickup"), "pickup"), _point(body.get("dropoff"), "dropoff")
+    stops = body.get("stops", [])
+    if not isinstance(stops, list) or len(stops) > 5:
+        raise ApiError(422, "invalid_field", "stops must be an array with at most five entries.", field="stops")
+    normalized_stops = [_point(stop, f"stops[{index}]") for index, stop in enumerate(stops)]
+    if mode == RideMode.ON_DEMAND and any(k in body for k in ("pickup_at", "booked_local_date", "timezone")):
+        raise ApiError(422, "invalid_field", "On-demand estimates cannot include schedule fields.", field="booking_mode")
+    if mode == RideMode.SCHEDULED and ("booked_local_date" in body or "pickup_at" not in body):
+        raise ApiError(422, "invalid_field", "Scheduled estimates require pickup_at, not booked_local_date.", field="pickup_at")
+    if mode == RideMode.FLEXIBLE_DATE and ("pickup_at" in body or "booked_local_date" not in body):
+        raise ApiError(422, "invalid_field", "Flexible-date estimates require booked_local_date and no pickup_at.", field="booked_local_date")
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            principal = g.principal
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                "POST:/v1/ride-estimates",
+                request.headers.get("Idempotency-Key"),
+                body,
+            )
+            if not is_new:
+                replay = (record.response_status, record.response_body)
+            else:
+                product = _get_product(session, product_id, "ride", principal.environment)
+                if stops and not product.capabilities.get("stops_supported", False):
+                    raise ApiError(422, "stops_unavailable", "This configured product does not support stops.", field="stops")
+                configured_modes = product.capabilities.get("booking_modes", ["on_demand", "scheduled", "flexible_date"])
+                if mode.value not in configured_modes:
+                    raise ApiError(422, "booking_mode_unavailable", "This product does not support that booking mode.", field="booking_mode")
+                if mode != RideMode.ON_DEMAND and "timezone" not in body:
+                    raise ApiError(422, "invalid_field", "Scheduled bookings require an IANA timezone.", field="timezone")
+                timezone_name = body.get("timezone", product.timezone_name)
+                _zone(timezone_name, "timezone")
+                pickup_at = None
+                booked_date = None
+                if mode == RideMode.SCHEDULED:
+                    pickup_at = _parse_fixed_time(body["pickup_at"], timezone_name, product)
+                elif mode == RideMode.FLEXIBLE_DATE:
+                    booked_date = _date(body["booked_local_date"], "booked_local_date")
+                    _validate_flexible_date(booked_date, timezone_name, product)
+                minimum, maximum, pricing_source = _operator_pricebook(product)
+                quote = RideEstimate(
+                    public_id=new_public_id("est"),
+                    application_id=principal.application_id,
+                    environment=principal.environment,
+                    product_id=product.id,
+                    booking_mode=mode.value,
+                    pickup_at=pickup_at,
+                    booked_local_date=booked_date,
+                    timezone_name=timezone_name if mode != RideMode.ON_DEMAND else None,
+                    pickup=pickup,
+                    dropoff=dropoff,
+                    stops=normalized_stops,
+                    distance_meters=None,
+                    duration_seconds=None,
+                    fare_minimum=minimum,
+                    fare_maximum=maximum,
+                    currency=product.currency,
+                    pricing_source=pricing_source,
+                    routing_source="unconfigured",
+                    expires_at=utcnow() + timedelta(
+                        seconds=int(product.capabilities.get("synthetic_policy", {}).get("quote_ttl_seconds", 300))
+                    ),
+                )
+                session.add(quote)
+                session.flush()
+                response = {
+                    "id": quote.public_id,
+                    "service_type": "ride",
+                    "booking_mode": quote.booking_mode,
+                    "pickup_at": _timestamp(quote.pickup_at),
+                    "booked_local_date": quote.booked_local_date.isoformat() if quote.booked_local_date else None,
+                    "timezone": quote.timezone_name,
+                    "pickup": quote.pickup,
+                    "dropoff": quote.dropoff,
+                    "stops": quote.stops,
+                    "distance_meters": None,
+                    "duration_seconds": None,
+                    "route_source": quote.routing_source,
+                    "fare": {
+                        "minimum": minimum,
+                        "maximum": maximum,
+                        "currency": quote.currency,
+                        "source": quote.pricing_source,
+                    },
+                    "expires_at": _timestamp(quote.expires_at),
+                    "environment": quote.environment,
+                }
+                response_body = _response_body(response)
+                complete_idempotency(record, 201, response_body)
+                replay = (201, response_body)
+        result = jsonify(replay[1])
+        result.status_code = replay[0]
+        if not is_new:
+            result.headers["Idempotent-Replayed"] = "true"
+        return result
+    finally:
+        session.close()
+
+
+@api.post("/delivery-quotes")
+@require_scope("delivery_quotes:write")
+@_mutation
+def create_delivery_quote():
+    body = _json_object()
+    if "scenario" in body:
+        raise ApiError(422, "invalid_field", "Synthetic delivery scenarios are not accepted by the API.", field="scenario")
+    product_id = _required_string(body.get("product_id"), "product_id", 64)
+    pickup, dropoff = _point(body.get("pickup"), "pickup"), _point(body.get("dropoff"), "dropoff")
+    package = body.get("package")
+    if not isinstance(package, dict):
+        raise ApiError(422, "invalid_field", "package must be an object.", field="package")
+    dimensions = package.get("dimensions_mm")
+    if not isinstance(dimensions, dict):
+        raise ApiError(422, "invalid_field", "package.dimensions_mm is required.", field="package.dimensions_mm")
+    dims = {}
+    for dimension in ("length", "width", "height"):
+        number = dimensions.get(dimension)
+        if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= 2000:
+            raise ApiError(422, "invalid_field", "Package dimensions must be positive millimetres.", field=f"package.dimensions_mm.{dimension}")
+        dims[dimension] = number
+    weight = package.get("weight_grams")
+    if isinstance(weight, bool) or not isinstance(weight, int) or not 1 <= weight <= 100_000:
+        raise ApiError(422, "invalid_field", "weight_grams must be a positive integer.", field="package.weight_grams")
+    normalized_package = {
+        "description": _optional_string(package.get("description"), "package.description", 250),
+        "dimensions_mm": dims,
+        "weight_grams": weight,
+        "category": _optional_string(package.get("category"), "package.category", 80),
+    }
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            principal = g.principal
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                "POST:/v1/delivery-quotes",
+                request.headers.get("Idempotency-Key"),
+                body,
+            )
+            if not is_new:
+                replay = (record.response_status, record.response_body)
+            else:
+                product = _get_product(session, product_id, "delivery", principal.environment)
+                constraints = product.capabilities.get("package_constraints", {})
+                if any(dims[key] > int(constraints.get(key, 2000)) for key in dims) or weight > int(constraints.get("weight_grams", 100_000)):
+                    raise ApiError(422, "package_out_of_policy", "The package exceeds this synthetic product's configured limits.", field="package")
+                minimum, maximum, pricing_source = _operator_pricebook(product)
+                quote = DeliveryQuote(
+                    public_id=new_public_id("dqt"),
+                    application_id=principal.application_id,
+                    environment=principal.environment,
+                    product_id=product.id,
+                    pickup=pickup,
+                    dropoff=dropoff,
+                    package=normalized_package,
+                    distance_meters=None,
+                    duration_seconds=None,
+                    fare_minimum=minimum,
+                    fare_maximum=maximum,
+                    currency=product.currency,
+                    pricing_source=pricing_source,
+                    routing_source="unconfigured",
+                    expires_at=utcnow() + timedelta(
+                        seconds=int(product.capabilities.get("synthetic_policy", {}).get("quote_ttl_seconds", 300))
+                    ),
+                )
+                session.add(quote)
+                session.flush()
+                response = {
+                    "id": quote.public_id,
+                    "service_type": "delivery",
+                    "pickup": quote.pickup,
+                    "dropoff": quote.dropoff,
+                    "package": quote.package,
+                    "distance_meters": None,
+                    "duration_seconds": None,
+                    "route_source": quote.routing_source,
+                    "fare": {
+                        "minimum": minimum,
+                        "maximum": maximum,
+                        "currency": quote.currency,
+                        "source": quote.pricing_source,
+                    },
+                    "expires_at": _timestamp(quote.expires_at),
+                    "environment": quote.environment,
+                }
+                response_body = _response_body(response)
+                complete_idempotency(record, 201, response_body)
+                replay = (201, response_body)
+        result = jsonify(replay[1])
+        result.status_code = replay[0]
+        if not is_new:
+            result.headers["Idempotent-Replayed"] = "true"
+        return result
+    finally:
+        session.close()
+
+
+def _validate_contact(value: Any, field: str, *, email: bool = False) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ApiError(422, "invalid_field", f"{field} must be an object.", field=field)
+    contact = {"name": _required_string(value.get("name"), f"{field}.name", 120)}
+    if email:
+        contact["email"] = _optional_string(value.get("email"), f"{field}.email", 254)
+        contact["reference"] = _optional_string(value.get("reference"), f"{field}.reference", 120)
+    else:
+        phone = _required_string(value.get("phone"), f"{field}.phone", 16)
+        if not _PHONE.fullmatch(phone):
+            raise ApiError(422, "invalid_field", f"{field}.phone must be E.164 formatted.", field=f"{field}.phone")
+        contact["locale"] = _optional_string(value.get("locale"), f"{field}.locale", 20)
+    return contact
+
+
+@api.post("/rides")
+@require_scope("rides:write")
+@_mutation
+def create_ride():
+    principal = g.principal
+    body = _json_object()
+    estimate_public_id = _required_string(body.get("estimate_id"), "estimate_id", 64)
+    requester = _validate_contact(body.get("requester"), "requester", email=True)
+    passenger = _validate_contact(body.get("passenger"), "passenger")
+    raw_phone = _required_string(body["passenger"].get("phone"), "passenger.phone", 16)
+    metadata = body.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise ApiError(422, "invalid_field", "metadata must be an object.", field="metadata")
+    if not request.headers.get("Idempotency-Key"):
+        raise ApiError(400, "idempotency_key_required", "Provide a valid Idempotency-Key header.")
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(session, principal, "POST:/v1/rides", request.headers.get("Idempotency-Key"), body)
+            if not is_new:
+                replay = (record.response_status, record.response_body)
+            else:
+                quote = consume_quote(session, RideEstimate, estimate_public_id, principal)
+                now = utcnow()
+                status = initial_ride_status(RideMode(quote.booking_mode))
+                policy_window = int(session.get(Product, quote.product_id).capabilities.get("synthetic_policy", {}).get("flexible_booking_expiry_hours", 24))
+                ride = Ride(
+                    public_id=new_public_id("ride"),
+                    application_id=principal.application_id,
+                    environment=principal.environment,
+                    estimate_id=quote.id,
+                    product_id=quote.product_id,
+                    booking_mode=quote.booking_mode,
+                    status=status.value,
+                    requester=requester,
+                    passenger=passenger,
+                    passenger_phone_ciphertext=encrypt(raw_phone),
+                    pickup=quote.pickup,
+                    dropoff=quote.dropoff,
+                    stops=quote.stops,
+                    pickup_note=_optional_string(body.get("pickup_note"), "pickup_note", 500),
+                    metadata_json=metadata,
+                    pickup_at=quote.pickup_at,
+                    booked_local_date=quote.booked_local_date,
+                    timezone_name=quote.timezone_name,
+                    booking_expires_at=now + timedelta(hours=policy_window) if quote.booking_mode == "flexible_date" else None,
+                    fare_minimum=quote.fare_minimum,
+                    fare_maximum=quote.fare_maximum,
+                    currency=quote.currency,
+                    pricing_source=quote.pricing_source,
+                    routing_source=quote.routing_source,
+                )
+                session.add(ride)
+                session.flush()
+                sequence = 1
+                notification_id = None
+                session.add(RideTransition(ride_id=ride.id, sequence=sequence, from_status=None, to_status=status.value, actor="app", occurred_at=now))
+                event_type = {
+                    "on_demand": "ride.requested",
+                    "scheduled": "ride.scheduled",
+                    "flexible_date": "ride.flexible_booking_open",
+                }[ride.booking_mode]
+                emit_event(session, principal=principal, resource_type="ride", resource_id=ride.public_id, sequence=sequence, event_type=event_type, data=_ride_event_data(ride))
+                if ride.booking_mode == "flexible_date":
+                    token = secrets.token_urlsafe(36)
+                    action = GuestAction(
+                        ride_id=ride.id,
+                        application_id=principal.application_id,
+                        environment=principal.environment,
+                        notification_public_id=new_public_id("ntf"),
+                        token_hash=guest_token_digest(token),
+                        token_ciphertext=encrypt(token),
+                        expires_at=ride.booking_expires_at,
+                        created_by_generation=ride.schedule_generation,
+                    )
+                    session.add(action)
+                    session.flush()
+                    notification_id = action.notification_public_id
+                    schedule_job(session, principal=principal, job_type="expire_flexible_booking", payload={"ride_id": ride.public_id, "expected_version": ride.version, "expected_generation": ride.schedule_generation}, dedupe_key=f"ride:{ride.public_id}:expire", run_at=ride.booking_expires_at)
+                response_data = _ride_data(ride)
+                if notification_id is not None:
+                    response_data["guest_notification_id"] = notification_id
+                    response_data["guest_notification_status"] = "not_sent"
+                response_body = _response_body(response_data)
+                complete_idempotency(record, 202, response_body)
+                replay = (202, response_body)
+        response = jsonify(replay[1])
+        response.status_code = replay[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.get("/rides")
+@require_scope("rides:read")
+def list_rides():
+    principal = g.principal
+    limit_text = request.args.get("limit", "20")
+    try:
+        limit = min(max(int(limit_text), 1), 100)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "limit must be an integer.", field="limit") from error
+    with Session(current_app.extensions["database_engine"]) as session:
+        query = select(Ride).where(
+            Ride.application_id == principal.application_id,
+            Ride.environment == principal.environment,
+        )
+        cursor = request.args.get("cursor")
+        if cursor:
+            created_at, public_id = _decode_ride_cursor(cursor, principal)
+            query = query.where(
+                (Ride.created_at < created_at)
+                | ((Ride.created_at == created_at) & (Ride.public_id < public_id))
+            )
+        rides = session.scalars(
+            query.order_by(Ride.created_at.desc(), Ride.public_id.desc()).limit(limit + 1)
+        ).all()
+        has_more = len(rides) > limit
+        rides = rides[:limit]
+        data = [_ride_data(ride) for ride in rides]
+        next_cursor = _encode_ride_cursor(rides[-1], principal) if has_more and rides else None
+    return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
+
+
+@api.get("/rides/<string:ride_id>")
+@require_scope("rides:read")
+def get_ride(ride_id: str):
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        ride = session.scalar(select(Ride).where(
+            Ride.public_id == ride_id,
+            Ride.application_id == principal.application_id,
+            Ride.environment == principal.environment,
+        ))
+        if ride is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        return jsonify(_response_body(_ride_data(ride)))
+
+
+@api.get("/rides/<string:ride_id>/driver")
+@require_scope("rides:read")
+def get_ride_driver(ride_id: str):
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        ride = session.scalar(
+            select(Ride).where(
+                Ride.public_id == ride_id,
+                Ride.application_id == principal.application_id,
+                Ride.environment == principal.environment,
+            )
+        )
+        if ride is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        if RideStatus(ride.status) in {
+            RideStatus.COMPLETED,
+            RideStatus.CANCELLED,
+            RideStatus.EXPIRED,
+            RideStatus.NO_DRIVERS_AVAILABLE,
+            RideStatus.FAILED,
+        }:
+            raise ApiError(409, "ride_terminal", "Driver details are unavailable for a terminal ride.")
+        assignment = session.scalar(
+            select(RideDriverAssignment).where(
+                RideDriverAssignment.ride_id == ride.id,
+                RideDriverAssignment.application_id == principal.application_id,
+                RideDriverAssignment.environment == principal.environment,
+            )
+        )
+        if assignment is None:
+            raise ApiError(409, "ride_driver_unassigned", "No driver is assigned to this ride.")
+        driver = session.scalar(
+            select(Driver).where(
+                Driver.id == assignment.driver_id,
+                Driver.application_id == principal.application_id,
+                Driver.environment == principal.environment,
+                Driver.is_test_fixture.is_(False),
+            )
+        )
+        if driver is None:
+            raise ApiError(409, "ride_driver_unavailable", "The assigned driver is unavailable.")
+        return jsonify(
+            _response_body(
+                {
+                    "display_name": driver.display_name,
+                    "vehicle": driver.vehicle_summary,
+                    "assigned_at": _timestamp(assignment.assigned_at),
+                    "source": driver.source,
+                }
+            )
+        )
+
+
+@api.get("/rides/<string:ride_id>/location")
+@require_scope("rides:read")
+def get_ride_location(ride_id: str):
+    principal = g.principal
+    eligible_statuses = {
+        RideStatus.DRIVER_ASSIGNED,
+        RideStatus.DRIVER_ARRIVING,
+        RideStatus.DRIVER_ARRIVED,
+        RideStatus.TRIP_STARTED,
+    }
+    terminal_statuses = {
+        RideStatus.COMPLETED,
+        RideStatus.CANCELLED,
+        RideStatus.EXPIRED,
+        RideStatus.NO_DRIVERS_AVAILABLE,
+        RideStatus.FAILED,
+    }
+    with Session(current_app.extensions["database_engine"]) as session:
+        ride = session.scalar(
+            select(Ride).where(
+                Ride.public_id == ride_id,
+                Ride.application_id == principal.application_id,
+                Ride.environment == principal.environment,
+            )
+        )
+        if ride is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        status = RideStatus(ride.status)
+        if status in terminal_statuses:
+            raise ApiError(409, "ride_terminal", "Location is unavailable for a terminal ride.")
+        assignment_id = session.scalar(
+            select(RideDriverAssignment.id).where(
+                RideDriverAssignment.ride_id == ride.id,
+                RideDriverAssignment.application_id == principal.application_id,
+                RideDriverAssignment.environment == principal.environment,
+            )
+        )
+        if assignment_id is None:
+            raise ApiError(409, "ride_driver_unassigned", "No driver is assigned to this ride.")
+        if status not in eligible_statuses:
+            raise ApiError(
+                409,
+                "ride_location_unavailable",
+                "Device-reported location is not available in the ride's current state.",
+            )
+        location = session.scalar(
+            select(RideLocationUpdate)
+            .where(
+                RideLocationUpdate.ride_id == ride.id,
+                RideLocationUpdate.application_id == principal.application_id,
+                RideLocationUpdate.environment == principal.environment,
+                RideLocationUpdate.assignment_id == assignment_id,
+            )
+            .order_by(RideLocationUpdate.observed_at.desc(), RideLocationUpdate.received_at.desc())
+            .limit(1)
+        )
+        if location is None:
+            raise ApiError(409, "ride_location_unavailable", "No device-reported location is available.")
+        observed_at = location.observed_at
+        if observed_at.tzinfo is None:
+            observed_at = observed_at.replace(tzinfo=timezone.utc)
+        age = (utcnow() - observed_at).total_seconds()
+        if (
+            age > current_app.config["DRIVER_LOCATION_MAX_AGE_SECONDS"]
+            or age < -current_app.config["DRIVER_LOCATION_FUTURE_SKEW_SECONDS"]
+        ):
+            raise ApiError(409, "ride_location_unavailable", "No current device-reported location is available.")
+        return jsonify(
+            _response_body(
+                {
+                    "ride_id": ride.public_id,
+                    "location": {
+                        "latitude": float(location.latitude),
+                        "longitude": float(location.longitude),
+                        "accuracy_meters": float(location.accuracy_meters),
+                    },
+                    "source": location.source,
+                    "observed_at": _timestamp(location.observed_at),
+                    "received_at": _timestamp(location.received_at),
+                }
+            )
+        )
+
+
+@api.post("/rides/<string:ride_id>/location")
+@require_device_scope("rides:location:write")
+def post_ride_location(ride_id: str):
+    device = g.device_principal
+    body = _json_object()
+    try:
+        update_id = uuid.UUID(_required_string(body.get("update_id"), "update_id", 36))
+    except ValueError as error:
+        raise ApiError(422, "invalid_location", "update_id must be a UUID.", field="update_id") from error
+    latitude, longitude, accuracy = (
+        body.get("latitude"),
+        body.get("longitude"),
+        body.get("accuracy_meters"),
+    )
+    if (
+        isinstance(latitude, bool)
+        or isinstance(longitude, bool)
+        or isinstance(accuracy, bool)
+        or not isinstance(latitude, (int, float))
+        or not isinstance(longitude, (int, float))
+        or not isinstance(accuracy, (int, float))
+        or not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not math.isfinite(accuracy)
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+        or not 0 < accuracy <= current_app.config["DRIVER_LOCATION_MAX_ACCURACY_METERS"]
+    ):
+        raise ApiError(422, "invalid_location", "Coordinates or accuracy are outside accepted bounds.")
+    latitude = round(float(latitude), 6)
+    longitude = round(float(longitude), 6)
+    accuracy = round(float(accuracy), 2)
+    if accuracy <= 0:
+        raise ApiError(422, "invalid_location", "accuracy_meters must be greater than zero.")
+    observed_at = _gps_timestamp(body.get("observed_at"))
+    now = utcnow()
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            ride = session.scalar(
+                select(Ride)
+                .where(
+                    Ride.id == device.ride_id,
+                    Ride.public_id == ride_id,
+                    Ride.application_id == device.application_id,
+                    Ride.environment == device.environment,
+                )
+                .with_for_update()
+            )
+            if ride is None:
+                raise ApiError(403, "device_ride_mismatch", "This device is not authorized for the requested ride.")
+            credential = session.scalar(
+                select(DriverDeviceCredential)
+                .where(
+                    DriverDeviceCredential.id == device.credential_id,
+                    DriverDeviceCredential.assignment_id == device.assignment_id,
+                    DriverDeviceCredential.application_id == device.application_id,
+                    DriverDeviceCredential.environment == device.environment,
+                )
+                .with_for_update()
+            )
+            if (
+                credential is None
+                or credential.revoked_at is not None
+                or _as_utc(credential.expires_at) <= now
+            ):
+                raise ApiError(401, "invalid_device_credential", "The device credential is invalid or revoked.")
+            assignment = session.scalar(
+                select(RideDriverAssignment).where(
+                    RideDriverAssignment.id == device.assignment_id,
+                    RideDriverAssignment.ride_id == ride.id,
+                    RideDriverAssignment.application_id == device.application_id,
+                    RideDriverAssignment.environment == device.environment,
+                )
+            )
+            if assignment is None:
+                raise ApiError(403, "device_ride_mismatch", "This device is not authorized for the requested ride.")
+            existing = session.scalar(
+                select(RideLocationUpdate).where(
+                    RideLocationUpdate.device_credential_id == credential.id,
+                    RideLocationUpdate.update_id == update_id,
+                )
+            )
+            if existing is not None:
+                matches = (
+                    existing.ride_id == ride.id
+                    and float(existing.latitude) == float(latitude)
+                    and float(existing.longitude) == float(longitude)
+                    and float(existing.accuracy_meters) == float(accuracy)
+                    and _as_utc(existing.observed_at) == observed_at
+                )
+                if not matches:
+                    raise ApiError(409, "idempotency_conflict", "update_id was already used for a different location.")
+                result = _location_update_data(ride.public_id, existing)
+                replayed = True
+            else:
+                age = (now - observed_at).total_seconds()
+                if age > current_app.config["DRIVER_LOCATION_MAX_AGE_SECONDS"]:
+                    raise ApiError(422, "stale_location_update", "observed_at is too old to accept.")
+                if age < -current_app.config["DRIVER_LOCATION_FUTURE_SKEW_SECONDS"]:
+                    raise ApiError(422, "invalid_location_timestamp", "observed_at is too far in the future.")
+                status = RideStatus(ride.status)
+                if status in {
+                    RideStatus.COMPLETED,
+                    RideStatus.CANCELLED,
+                    RideStatus.EXPIRED,
+                    RideStatus.NO_DRIVERS_AVAILABLE,
+                    RideStatus.FAILED,
+                }:
+                    raise ApiError(409, "ride_terminal", "Location updates are not accepted for a terminal ride.")
+                if status not in {
+                    RideStatus.DRIVER_ASSIGNED,
+                    RideStatus.DRIVER_ARRIVING,
+                    RideStatus.DRIVER_ARRIVED,
+                    RideStatus.TRIP_STARTED,
+                }:
+                    raise ApiError(409, "ride_location_unavailable", "The ride is not eligible for location updates.")
+                latest = session.scalar(
+                    select(RideLocationUpdate)
+                    .where(
+                        RideLocationUpdate.ride_id == ride.id,
+                        RideLocationUpdate.application_id == device.application_id,
+                        RideLocationUpdate.environment == device.environment,
+                    )
+                    .order_by(RideLocationUpdate.observed_at.desc(), RideLocationUpdate.received_at.desc())
+                    .limit(1)
+                )
+                if latest is not None and observed_at <= _as_utc(latest.observed_at):
+                    raise ApiError(409, "out_of_order_location_update", "observed_at must be newer than the last accepted update.")
+                update = RideLocationUpdate(
+                    update_id=update_id,
+                    ride_id=ride.id,
+                    assignment_id=assignment.id,
+                    device_credential_id=credential.id,
+                    application_id=device.application_id,
+                    environment=device.environment,
+                    latitude=latitude,
+                    longitude=longitude,
+                    accuracy_meters=accuracy,
+                    source="driver_device_reported",
+                    observed_at=observed_at,
+                    received_at=now,
+                )
+                session.add(update)
+                session.flush()
+                result = _location_update_data(ride.public_id, update)
+                replayed = False
+        response = jsonify(_response_body(result))
+        response.status_code = 200 if replayed else 201
+        if replayed:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.post("/rides/<string:ride_id>/status")
+@require_device_scope("rides:lifecycle:write")
+def post_ride_status(ride_id: str):
+    device = g.device_principal
+    body = _json_object()
+    try:
+        update_id = uuid.UUID(_required_string(body.get("update_id"), "update_id", 36))
+        target = RideStatus(_required_string(body.get("status"), "status", 32))
+    except (ValueError, TypeError) as error:
+        raise ApiError(422, "invalid_field", "Provide a valid update_id UUID and ride status.") from error
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            ride = session.scalar(
+                select(Ride)
+                .where(
+                    Ride.id == device.ride_id,
+                    Ride.public_id == ride_id,
+                    Ride.application_id == device.application_id,
+                    Ride.environment == device.environment,
+                )
+                .with_for_update()
+            )
+            if ride is None:
+                raise ApiError(403, "device_ride_mismatch", "This device is not authorized for the requested ride.")
+            credential = session.scalar(
+                select(DriverDeviceCredential).where(
+                    DriverDeviceCredential.id == device.credential_id,
+                    DriverDeviceCredential.assignment_id == device.assignment_id,
+                    DriverDeviceCredential.application_id == device.application_id,
+                    DriverDeviceCredential.environment == device.environment,
+                    DriverDeviceCredential.revoked_at.is_(None),
+                ).with_for_update()
+            )
+            if credential is None or _as_utc(credential.expires_at) <= utcnow():
+                raise ApiError(401, "invalid_device_credential", "The device credential is invalid or revoked.")
+            assignment = session.scalar(
+                select(RideDriverAssignment).where(
+                    RideDriverAssignment.id == device.assignment_id,
+                    RideDriverAssignment.ride_id == ride.id,
+                    RideDriverAssignment.application_id == device.application_id,
+                    RideDriverAssignment.environment == device.environment,
+                )
+            )
+            if assignment is None:
+                raise ApiError(403, "device_ride_mismatch", "This device is not authorized for the requested ride.")
+            duplicate = session.scalar(
+                select(RideDriverStatusUpdate).where(
+                    RideDriverStatusUpdate.device_credential_id == credential.id,
+                    RideDriverStatusUpdate.update_id == update_id,
+                )
+            )
+            if duplicate is not None:
+                if duplicate.ride_id != ride.id or duplicate.target_status != target.value:
+                    raise ApiError(409, "idempotency_conflict", "update_id was already used for a different status.")
+                replayed = True
+            else:
+                current = RideStatus(ride.status)
+                try:
+                    validate_ride_transition(
+                        RideMode(ride.booking_mode),
+                        current,
+                        target,
+                        RideActor.DRIVER_DEVICE,
+                    )
+                except InvalidRideTransition as error:
+                    raise ApiError(409, "ride_transition_not_allowed", str(error)) from error
+                now = utcnow()
+                ride.status = target.value
+                ride.version += 1
+                ride.event_sequence += 1
+                ride.status_changed_at = now
+                ride.updated_at = now
+                if target in {
+                    RideStatus.COMPLETED,
+                    RideStatus.CANCELLED,
+                    RideStatus.EXPIRED,
+                    RideStatus.NO_DRIVERS_AVAILABLE,
+                    RideStatus.FAILED,
+                }:
+                    ride.terminal_at = now
+                session.add(
+                    RideDriverStatusUpdate(
+                        update_id=update_id,
+                        ride_id=ride.id,
+                        assignment_id=device.assignment_id,
+                        device_credential_id=credential.id,
+                        application_id=device.application_id,
+                        environment=device.environment,
+                        target_status=target.value,
+                        occurred_at=now,
+                    )
+                )
+                session.add(
+                    RideTransition(
+                        ride_id=ride.id,
+                        sequence=ride.event_sequence,
+                        from_status=current.value,
+                        to_status=target.value,
+                        actor=RideActor.DRIVER_DEVICE.value,
+                        occurred_at=now,
+                    )
+                )
+                emit_event(
+                    session,
+                    principal=Principal(device.application_id, "", None, device.environment, frozenset()),
+                    resource_type="ride",
+                    resource_id=ride.public_id,
+                    sequence=ride.event_sequence,
+                    event_type=f"ride.{target.value.lower()}",
+                    data=_ride_event_data(ride),
+                )
+                replayed = False
+            result = _ride_data(ride)
+        response = jsonify(_response_body(result))
+        response.status_code = 200 if replayed else 202
+        if replayed:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _location_update_data(ride_public_id: str, update: RideLocationUpdate) -> dict[str, Any]:
+    return {
+        "ride_id": ride_public_id,
+        "source": update.source,
+        "location": {
+            "latitude": float(update.latitude),
+            "longitude": float(update.longitude),
+            "accuracy_meters": float(update.accuracy_meters),
+        },
+        "observed_at": _timestamp(update.observed_at),
+        "received_at": _timestamp(update.received_at),
+    }
+
+
+@api.post("/rides/<string:ride_id>/cancel")
+@require_scope("rides:write")
+@_mutation
+def cancel_ride(ride_id: str):
+    principal = g.principal
+    body = _json_object() if request.data else {}
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(session, principal, f"POST:/v1/rides/{ride_id}/cancel", request.headers.get("Idempotency-Key"), body)
+            if not is_new:
+                result = (record.response_status, record.response_body)
+            else:
+                ride = session.scalar(select(Ride).where(
+                    Ride.public_id == ride_id,
+                    Ride.application_id == principal.application_id,
+                    Ride.environment == principal.environment,
+                ).with_for_update())
+                if ride is None:
+                    raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+                try:
+                    validate_ride_transition(RideMode(ride.booking_mode), RideStatus(ride.status), RideStatus.CANCELLED, RideActor.APP)
+                except InvalidRideTransition as error:
+                    raise ApiError(409, "ride_not_cancellable", str(error)) from error
+                old_status = ride.status
+                now = utcnow()
+                ride.status, ride.status_changed_at, ride.updated_at = RideStatus.CANCELLED.value, now, now
+                ride.terminal_at = now
+                ride.version += 1
+                ride.event_sequence += 1
+                session.query(GuestAction).filter(
+                    GuestAction.ride_id == ride.id,
+                    GuestAction.consumed_at.is_(None),
+                    GuestAction.revoked_at.is_(None),
+                ).update({GuestAction.revoked_at: now}, synchronize_session=False)
+                session.add(RideTransition(ride_id=ride.id, sequence=ride.event_sequence, from_status=old_status, to_status=ride.status, actor="app", occurred_at=now))
+                data = _ride_data(ride)
+                emit_event(session, principal=principal, resource_type="ride", resource_id=ride.public_id, sequence=ride.event_sequence, event_type="ride.cancelled", data=_ride_event_data(ride))
+                body_out = _response_body(data)
+                complete_idempotency(record, 200, body_out)
+                result = (200, body_out)
+        response = jsonify(result[1])
+        response.status_code = result[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.post("/rides/<string:ride_id>/reschedule")
+@require_scope("rides:write")
+@_mutation
+def reschedule_ride(ride_id: str):
+    principal = g.principal
+    body = _json_object()
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                f"POST:/v1/rides/{ride_id}/reschedule",
+                request.headers.get("Idempotency-Key"),
+                body,
+            )
+            if not is_new:
+                result = (record.response_status, record.response_body)
+            else:
+                ride = session.scalar(
+                    select(Ride)
+                    .where(
+                        Ride.public_id == ride_id,
+                        Ride.application_id == principal.application_id,
+                        Ride.environment == principal.environment,
+                    )
+                    .with_for_update()
+                )
+                if ride is None:
+                    raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+                mode = RideMode(ride.booking_mode)
+                current = RideStatus(ride.status)
+                product = session.get(Product, ride.product_id)
+                now = utcnow()
+                event_type = "ride.rescheduled"
+                notification_id = None
+                if current == RideStatus.FLEXIBLE_BOOKING_OPEN and mode == RideMode.FLEXIBLE_DATE:
+                    try:
+                        validate_ride_transition(
+                            mode,
+                            current,
+                            current,
+                            RideActor.APP,
+                            reschedule=True,
+                        )
+                    except InvalidRideTransition as error:
+                        raise ApiError(409, "ride_not_reschedulable", str(error)) from error
+                    booked_date = _date(body.get("booked_local_date"), "booked_local_date")
+                    timezone_name = _required_string(body.get("timezone"), "timezone", 80)
+                    zone = _zone(timezone_name, "timezone")
+                    _validate_flexible_date(booked_date, timezone_name, product)
+                    old_actions = session.scalars(
+                        select(GuestAction).where(
+                            GuestAction.ride_id == ride.id,
+                            GuestAction.consumed_at.is_(None),
+                            GuestAction.revoked_at.is_(None),
+                        ).with_for_update()
+                    ).all()
+                    for action in old_actions:
+                        action.revoked_at = now
+                    expiry_hours = int(
+                        product.capabilities.get("synthetic_policy", {}).get(
+                            "flexible_booking_expiry_hours", 24
+                        )
+                    )
+                    ride.booked_local_date = booked_date
+                    ride.timezone_name = zone.key
+                    ride.pickup_at = None
+                    ride.booking_expires_at = now + timedelta(hours=expiry_hours)
+                    token = secrets.token_urlsafe(36)
+                    new_action = GuestAction(
+                        ride_id=ride.id,
+                        application_id=principal.application_id,
+                        environment=principal.environment,
+                        notification_public_id=new_public_id("ntf"),
+                        token_hash=guest_token_digest(token),
+                        token_ciphertext=encrypt(token),
+                        expires_at=ride.booking_expires_at,
+                        created_by_generation=ride.schedule_generation + 1,
+                    )
+                    session.add(new_action)
+                    session.flush()
+                    notification_id = new_action.notification_public_id
+                    event_type = "ride.flexible_booking_rescheduled"
+                elif current == RideStatus.SCHEDULED and mode == RideMode.SCHEDULED:
+                    try:
+                        validate_ride_transition(
+                            mode,
+                            current,
+                            current,
+                            RideActor.APP,
+                            reschedule=True,
+                        )
+                    except InvalidRideTransition as error:
+                        raise ApiError(409, "ride_not_reschedulable", str(error)) from error
+                    timezone_name = _required_string(body.get("timezone"), "timezone", 80)
+                    pickup_at = _parse_fixed_time(body.get("pickup_at"), timezone_name, product)
+                    ride.pickup_at = pickup_at
+                    ride.timezone_name = timezone_name
+                elif mode == RideMode.FLEXIBLE_DATE and current in {
+                    RideStatus.FLEXIBLE_TIME_SELECTED,
+                    RideStatus.SCHEDULED,
+                    RideStatus.DISPATCH_WINDOW_OPEN,
+                }:
+                    try:
+                        validate_ride_transition(
+                            mode,
+                            current,
+                            RideStatus.SCHEDULED,
+                            RideActor.APP,
+                            reschedule=True,
+                        )
+                    except InvalidRideTransition as error:
+                        raise ApiError(409, "ride_not_reschedulable", str(error)) from error
+                    timezone_name = _required_string(body.get("timezone"), "timezone", 80)
+                    pickup_at = _parse_fixed_time(body.get("pickup_at"), timezone_name, product)
+                    ride.pickup_at = pickup_at
+                    ride.timezone_name = timezone_name
+                    ride.booked_local_date = pickup_at.astimezone(_zone(timezone_name, "timezone")).date()
+                    ride.booking_expires_at = None
+                    ride.status = RideStatus.SCHEDULED.value
+                    old_actions = session.scalars(
+                        select(GuestAction).where(
+                            GuestAction.ride_id == ride.id,
+                            GuestAction.consumed_at.is_(None),
+                            GuestAction.revoked_at.is_(None),
+                        ).with_for_update()
+                    ).all()
+                    for action in old_actions:
+                        action.revoked_at = now
+                else:
+                    raise ApiError(
+                        409,
+                        "ride_not_reschedulable",
+                        "Rescheduling is allowed only before dispatch search starts.",
+                    )
+
+                ride.schedule_generation += 1
+                ride.version += 1
+                ride.event_sequence += 1
+                ride.updated_at = now
+                ride.status_changed_at = now if ride.status != current.value else ride.status_changed_at
+                session.add(
+                    RideTransition(
+                        ride_id=ride.id,
+                        sequence=ride.event_sequence,
+                        from_status=current.value,
+                        to_status=ride.status,
+                        actor=RideActor.APP.value,
+                        occurred_at=now,
+                    )
+                )
+                data = _ride_event_data(ride)
+                emit_event(
+                    session,
+                    principal=principal,
+                    resource_type="ride",
+                    resource_id=ride.public_id,
+                    sequence=ride.event_sequence,
+                    event_type=event_type,
+                    data=data,
+                )
+                if ride.status == RideStatus.FLEXIBLE_BOOKING_OPEN.value:
+                    schedule_job(
+                        session,
+                        principal=principal,
+                        job_type="expire_flexible_booking",
+                        payload={
+                            "ride_id": ride.public_id,
+                            "expected_version": ride.version,
+                            "expected_generation": ride.schedule_generation,
+                        },
+                        dedupe_key=f"ride:{ride.public_id}:expire:{ride.schedule_generation}",
+                        run_at=ride.booking_expires_at,
+                    )
+                if notification_id is not None:
+                    data["guest_notification_id"] = notification_id
+                    data["guest_notification_status"] = "not_sent"
+                response_body = _response_body(data)
+                complete_idempotency(record, 200, response_body)
+                result = (200, response_body)
+        response = jsonify(result[1])
+        response.status_code = result[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.post("/deliveries")
+@require_scope("deliveries:write")
+@_mutation
+def create_delivery():
+    principal = g.principal
+    body = _json_object()
+    quote_public_id = _required_string(body.get("quote_id"), "quote_id", 64)
+    requester = _validate_contact(body.get("requester"), "requester", email=True)
+    sender = _validate_contact(body.get("sender"), "sender")
+    recipient = _validate_contact(body.get("recipient"), "recipient")
+    sender_phone = _required_string(body["sender"].get("phone"), "sender.phone", 16)
+    recipient_phone = _required_string(body["recipient"].get("phone"), "recipient.phone", 16)
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(session, principal, "POST:/v1/deliveries", request.headers.get("Idempotency-Key"), body)
+            if not is_new:
+                result = (record.response_status, record.response_body)
+            else:
+                quote = consume_quote(session, DeliveryQuote, quote_public_id, principal)
+                delivery = Delivery(
+                    public_id=new_public_id("del"),
+                    application_id=principal.application_id,
+                    environment=principal.environment,
+                    quote_id=quote.id,
+                    product_id=quote.product_id,
+                    status=DeliveryStatus.REQUESTED.value,
+                    requester=requester,
+                    sender=sender,
+                    sender_phone_ciphertext=encrypt(sender_phone),
+                    recipient=recipient,
+                    recipient_phone_ciphertext=encrypt(recipient_phone),
+                    pickup=quote.pickup,
+                    dropoff=quote.dropoff,
+                    package=quote.package,
+                    pickup_note=_optional_string(body.get("pickup_note"), "pickup_note", 500),
+                    dropoff_note=_optional_string(body.get("dropoff_note"), "dropoff_note", 500),
+                    fare_minimum=quote.fare_minimum,
+                    fare_maximum=quote.fare_maximum,
+                    currency=quote.currency,
+                    pricing_source=quote.pricing_source,
+                    routing_source=quote.routing_source,
+                )
+                session.add(delivery)
+                session.flush()
+                now = utcnow()
+                session.add(DeliveryTransition(delivery_id=delivery.id, sequence=1, from_status=None, to_status=delivery.status, actor="app", occurred_at=now))
+                data = _delivery_data(delivery)
+                emit_event(session, principal=principal, resource_type="delivery", resource_id=delivery.public_id, sequence=1, event_type="delivery.requested", data=_delivery_event_data(delivery))
+                body_out = _response_body(data)
+                complete_idempotency(record, 202, body_out)
+                result = (202, body_out)
+        response = jsonify(result[1])
+        response.status_code = result[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.get("/deliveries/<string:delivery_id>")
+@require_scope("deliveries:read")
+def get_delivery(delivery_id: str):
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        delivery = session.scalar(select(Delivery).where(
+            Delivery.public_id == delivery_id,
+            Delivery.application_id == principal.application_id,
+            Delivery.environment == principal.environment,
+        ))
+        if delivery is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        return jsonify(_response_body(_delivery_data(delivery)))
+
+
+@api.post("/deliveries/<string:delivery_id>/cancel")
+@require_scope("deliveries:write")
+@_mutation
+def cancel_delivery(delivery_id: str):
+    principal = g.principal
+    body = _json_object() if request.data else {}
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(session, principal, f"POST:/v1/deliveries/{delivery_id}/cancel", request.headers.get("Idempotency-Key"), body)
+            if not is_new:
+                result = (record.response_status, record.response_body)
+            else:
+                delivery = session.scalar(select(Delivery).where(
+                    Delivery.public_id == delivery_id,
+                    Delivery.application_id == principal.application_id,
+                    Delivery.environment == principal.environment,
+                ).with_for_update())
+                if delivery is None:
+                    raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+                try:
+                    validate_delivery_transition(DeliveryStatus(delivery.status), DeliveryStatus.CANCELLED, DeliveryActor.APP)
+                except InvalidDeliveryTransition as error:
+                    raise ApiError(409, "delivery_not_cancellable", str(error)) from error
+                old_status = delivery.status
+                now = utcnow()
+                delivery.status, delivery.status_changed_at, delivery.updated_at = DeliveryStatus.CANCELLED.value, now, now
+                delivery.version += 1
+                delivery.event_sequence += 1
+                session.add(DeliveryTransition(delivery_id=delivery.id, sequence=delivery.event_sequence, from_status=old_status, to_status=delivery.status, actor="app", occurred_at=now))
+                data = _delivery_data(delivery)
+                emit_event(session, principal=principal, resource_type="delivery", resource_id=delivery.public_id, sequence=delivery.event_sequence, event_type="delivery.cancelled", data=_delivery_event_data(delivery))
+                body_out = _response_body(data)
+                complete_idempotency(record, 200, body_out)
+                result = (200, body_out)
+        response = jsonify(result[1])
+        response.status_code = result[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.post("/guest-bookings/select-time")
+@_mutation
+def select_guest_time():
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.startswith("GuestAction "):
+        raise ApiError(401, "invalid_guest_action", "The guest action is invalid or expired.")
+    token = authorization[len("GuestAction "):]
+    if len(token) < 32:
+        raise ApiError(401, "invalid_guest_action", "The guest action is invalid or expired.")
+    body = _json_object()
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            action = session.scalar(select(GuestAction).where(GuestAction.token_hash == guest_token_digest(token)).with_for_update())
+            if action is None:
+                raise ApiError(401, "invalid_guest_action", "The guest action is invalid or expired.")
+            principal = Principal(action.application_id, "", None, action.environment, frozenset())
+            enforce_rate_limit(principal)
+            record, is_new = claim_idempotency(session, principal, "POST:/v1/guest-bookings/select-time", request.headers.get("Idempotency-Key"), body)
+            if not is_new:
+                result = (record.response_status, record.response_body)
+            else:
+                expires_at = action.expires_at
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+                if action.consumed_at is not None or action.revoked_at is not None or expires_at <= utcnow():
+                    raise ApiError(401, "invalid_guest_action", "The guest action is invalid or expired.")
+                ride = session.scalar(select(Ride).where(Ride.id == action.ride_id).with_for_update())
+                if ride is None or ride.status != RideStatus.FLEXIBLE_BOOKING_OPEN.value:
+                    raise ApiError(409, "booking_not_selectable", "This flexible booking is no longer selectable.")
+                if action.created_by_generation != ride.schedule_generation:
+                    raise ApiError(401, "invalid_guest_action", "The guest action is invalid or expired.")
+                selected_date = _date(body.get("local_date"), "local_date")
+                if selected_date != ride.booked_local_date:
+                    raise ApiError(422, "date_mismatch", "Select a time on the booked local date.", field="local_date")
+                zone = _zone(body.get("timezone"), "timezone")
+                if zone.key != ride.timezone_name:
+                    raise ApiError(422, "timezone_mismatch", "Use the booking's configured time zone.", field="timezone")
+                instant, offset_seconds = _select_local_time(selected_date, body.get("local_time"), zone, body.get("utc_offset"))
+                _validate_schedule_window(instant, session.get(Product, ride.product_id))
+                old_status = ride.status
+                now = utcnow()
+                ride.status = RideStatus.FLEXIBLE_TIME_SELECTED.value
+                ride.pickup_at = instant
+                ride.selected_local_time = time.fromisoformat(body["local_time"])
+                ride.selected_utc_offset_seconds = offset_seconds
+                ride.status_changed_at = now
+                ride.updated_at = now
+                ride.version += 1
+                ride.event_sequence += 1
+                action.consumed_at = now
+                session.add(RideTransition(ride_id=ride.id, sequence=ride.event_sequence, from_status=old_status, to_status=ride.status, actor="guest_capability", occurred_at=now))
+                data = _ride_data(ride)
+                emit_event(session, principal=principal, resource_type="ride", resource_id=ride.public_id, sequence=ride.event_sequence, event_type="ride.flexible_time_selected", data=_ride_event_data(ride))
+                schedule_job(
+                    session,
+                    principal=principal,
+                    job_type="schedule_flexible_ride",
+                    payload={
+                        "ride_id": ride.public_id,
+                        "expected_version": ride.version,
+                        "expected_generation": ride.schedule_generation,
+                    },
+                    dedupe_key=f"ride:{ride.public_id}:schedule:{ride.version}",
+                )
+                body_out = _response_body(data)
+                complete_idempotency(record, 200, body_out)
+                result = (200, body_out)
+        response = jsonify(result[1])
+        response.status_code = result[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.post("/test/guest-notifications/<string:notification_id>/retrieve")
+@require_scope("rides:read")
+@_mutation
+def retrieve_guest_notification(notification_id: str):
+    principal = g.principal
+    if principal.environment != "test":
+        raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                f"POST:/v1/test/guest-notifications/{notification_id}/retrieve",
+                request.headers.get("Idempotency-Key"),
+                _json_object(),
+            )
+            if not is_new:
+                if record.response_secret_ciphertext is None:
+                    raise ApiError(409, "notification_already_retrieved", "The test notification cannot be retrieved again.")
+                response_body = json.loads(decrypt(record.response_secret_ciphertext))
+                response = jsonify(response_body)
+                response.status_code = record.response_status
+                response.headers["Idempotent-Replayed"] = "true"
+                return response
+            action = session.scalar(select(GuestAction).where(
+                GuestAction.notification_public_id == notification_id,
+                GuestAction.application_id == principal.application_id,
+                GuestAction.environment == principal.environment,
+            ).with_for_update())
+            if action is None or action.retrieved_at is not None:
+                raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+            expires_at = action.expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= utcnow():
+                raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+            token = decrypt(action.token_ciphertext)
+            action.token_ciphertext = encrypt("")
+            action.retrieved_at = utcnow()
+            response_body = {"data": {"notification_id": notification_id, "guest_action_token": token}}
+            safe_body = {"data": {"notification_id": notification_id}}
+            complete_idempotency(
+                record,
+                200,
+                safe_body,
+                encrypted_secret_response=encrypt(json.dumps(response_body, separators=(",", ":"))),
+            )
+        return jsonify(response_body)
+    finally:
+        session.close()
