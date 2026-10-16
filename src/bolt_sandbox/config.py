@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from typing import Any
 
 
-def _normalize_database_url(url: str) -> str:
+def normalize_database_url(url: str) -> str:
     for prefix in ("postgres://", "postgresql://"):
         if url.startswith(prefix):
             return "postgresql+psycopg://" + url[len(prefix):]
@@ -37,5 +37,5 @@ class Config:
         }
         if values:
             settings.update(values)
-        settings["DATABASE_URL"] = _normalize_database_url(settings["DATABASE_URL"])
+        settings["DATABASE_URL"] = normalize_database_url(settings["DATABASE_URL"])
         return settings

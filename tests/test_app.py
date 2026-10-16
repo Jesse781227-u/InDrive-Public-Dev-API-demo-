@@ -84,17 +84,25 @@ class AppTests(unittest.TestCase):
         self.assertEqual(response.json["error"]["code"], "method_not_allowed")
         self.assertIn("GET", response.headers["Allow"])
 
-    def test_postgres_urls_use_the_installed_psycopg_driver(self):
-        for url in (
-            "postgres://user@host:5432/database",
-            "postgresql://host:5432/database",
-        ):
-            with self.subTest(url=url):
-                self.assertEqual(
-                    Config.from_mapping({"DATABASE_URL": url})["DATABASE_URL"],
-                    url.replace("postgres://", "postgresql+psycopg://")
-                    .replace("postgresql://", "postgresql+psycopg://"),
-                )
+    def test_postgres_url_uses_the_installed_psycopg_driver(self):
+        self.assertEqual(
+            Config.from_mapping({"DATABASE_URL": "postgres://user@host:5432/database"})[
+                "DATABASE_URL"
+            ],
+            "postgresql+psycopg://user@host:5432/database",
+        )
+
+    def test_postgresql_url_uses_the_installed_psycopg_driver(self):
+        self.assertEqual(
+            Config.from_mapping({"DATABASE_URL": "postgresql://user@host:5432/database"})[
+                "DATABASE_URL"
+            ],
+            "postgresql+psycopg://user@host:5432/database",
+        )
+
+    def test_explicit_psycopg_url_is_preserved(self):
+        url = "postgresql+psycopg://user@host:5432/database"
+        self.assertEqual(Config.from_mapping({"DATABASE_URL": url})["DATABASE_URL"], url)
 
 
 if __name__ == "__main__":
