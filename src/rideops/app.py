@@ -289,6 +289,11 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     def driver_client():
         return send_from_directory(app.static_folder, "driver-client.html")
 
+    @app.get("/docs")
+    def docs():
+        """The rendered API reference."""
+        return send_from_directory(app.static_folder, "reference.html")
+
     @app.get("/openapi.json")
     def openapi_document():
         """The OpenAPI description of this API.

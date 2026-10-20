@@ -96,6 +96,11 @@ an error code that no longer exists, fails the build. The error catalogue
 itself is derived from the source, so it is a fact about the code rather than
 a claim in a document.
 
+`/docs` renders it. The reference is drawn by the product itself, from the
+same document, in the same design system as the console, with no third-party
+renderer and no content delivery network in between. It works offline, and it
+cannot drift into somebody else's styling.
+
 ## 4. The API conventions
 
 The surface follows the conventions inDrive publishes, because the product is

@@ -126,6 +126,12 @@ operation, and the error codes each operation can actually return. A route
 that is added without being documented, or a documented error that no longer
 exists, fails the build.
 
+**`/docs` renders it.** The reference is drawn by the product itself, from the
+same document, in the same design system as the console. There is no
+third-party renderer and no content delivery network between the reader and
+the specification, so the reference works offline and cannot drift into
+somebody else's styling.
+
 Regenerate it after changing the API:
 
 ```powershell
@@ -196,7 +202,7 @@ src/rideops/
   ride_states.py    ride state machine
   ride_transitions.py  the single place a ride status changes
   openapi.json      the OpenAPI description of the public API
-  static/           the console, the driver tool, and the design system
+  static/           the console, the reference, the driver tool, the design system
   webhooks.py       webhook target validation, signing, retry policy
   webhook_service.py  endpoint management, fan-out, delivery execution
   worker.py         the durable worker
