@@ -138,7 +138,8 @@ class BookingRequest:
     timezone_name: str | None
     requester: dict[str, Any]
     passenger: dict[str, Any]
-    pickup_note: str | None = None
+    driver_note: str | None = None
+    expense_note: str | None = None
 
 
 @dataclass(frozen=True)

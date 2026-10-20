@@ -383,6 +383,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
                         capabilities={
                             "booking_modes": ["on_demand", "scheduled", "flexible_date"],
                             "stops_supported": True,
+                            "vehicle_classes": ["bolt", "bolt_xl"],
                             "pricebook": {
                                 "minimum_minor": 500,
                                 "maximum_minor": 650,
@@ -391,7 +392,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
                             "synthetic_policy": {
                                 "quote_ttl_seconds": 300,
                                 "min_schedule_lead_minutes": 30,
-                                "max_schedule_days": 30,
+                                "max_schedule_days": 90,
                                 "dispatch_lead_minutes": 30,
                                 "flexible_booking_expiry_hours": 24,
                             },

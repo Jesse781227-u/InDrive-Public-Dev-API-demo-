@@ -230,7 +230,7 @@ class WebhookTestsBase(unittest.TestCase):
                         },
                         "synthetic_policy": {
                             "quote_ttl_seconds": 300,
-                            "max_schedule_days": 60,
+                            "max_schedule_days": 90,
                             "min_schedule_lead_minutes": 30,
                             "flexible_booking_expiry_hours": 24,
                         },
@@ -829,6 +829,66 @@ class QuoteProvenanceTests(WebhookTestsBase):
         quote = self.ride_estimate()
         self.assertEqual(quote.status_code, 503)
         self.assertEqual(quote.json["error"]["code"], "pricing_unconfigured")
+
+
+class RideNoteTests(WebhookTestsBase):
+    def setUp(self):
+        self.app = self.build_app()
+
+    def test_the_driver_note_and_the_expense_note_are_separate_fields(self):
+        quote = self.ride_estimate()
+        self.assertEqual(quote.status_code, 201, quote.json)
+        created = self.client.post(
+            "/v1/rides",
+            json={
+                "estimate_id": quote.json["data"]["id"],
+                "requester": {"name": "Business", "reference": "cost-centre-4711"},
+                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "driver_note": "Meet at the sample entrance",
+                "expense_note": "Client visit",
+            },
+            headers=self.headers(key="noted-ride"),
+        )
+        self.assertEqual(created.status_code, 202, created.json)
+        data = created.json["data"]
+        self.assertEqual(data["driver_note"], "Meet at the sample entrance")
+        self.assertEqual(data["expense_note"], "Client visit")
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            ride = session.scalar(select(Ride).where(Ride.public_id == data["id"]))
+            self.assertEqual(ride.driver_note, "Meet at the sample entrance")
+            self.assertEqual(ride.expense_note, "Client visit")
+
+    def test_notes_are_optional(self):
+        quote = self.ride_estimate()
+        created = self.client.post(
+            "/v1/rides",
+            json={
+                "estimate_id": quote.json["data"]["id"],
+                "requester": {"name": "Business"},
+                "passenger": {"name": "Guest", "phone": "+15550102030"},
+            },
+            headers=self.headers(key="unnoted-ride"),
+        )
+        self.assertEqual(created.status_code, 202, created.json)
+        self.assertIsNone(created.json["data"]["driver_note"])
+        self.assertIsNone(created.json["data"]["expense_note"])
+
+    def test_the_booking_horizon_is_ninety_days(self):
+        """Bolt publishes a 90-day scheduling horizon; the service must match it."""
+        inside = self.ride_estimate(
+            "flexible_date",
+            booked_local_date=(date.today() + timedelta(days=80)).isoformat(),
+            timezone="Europe/Berlin",
+        )
+        self.assertEqual(inside.status_code, 201, inside.json)
+        outside = self.ride_estimate(
+            "flexible_date",
+            booked_local_date=(date.today() + timedelta(days=120)).isoformat(),
+            timezone="Europe/Berlin",
+        )
+        self.assertEqual(outside.status_code, 422)
+        self.assertEqual(outside.json["error"]["code"], "schedule_out_of_policy")
 
 
 class RetryPolicyTests(unittest.TestCase):

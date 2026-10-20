@@ -202,7 +202,7 @@ def _validate_schedule_window(instant: datetime, product: Product) -> None:
     policy = product.capabilities.get("synthetic_policy", {})
     now = utcnow()
     lead = int(policy.get("min_schedule_lead_minutes", 30))
-    horizon = int(policy.get("max_schedule_days", 30))
+    horizon = int(policy.get("max_schedule_days", 90))
     if instant < now + timedelta(minutes=lead) or instant > now + timedelta(days=horizon):
         raise ApiError(422, "schedule_out_of_policy", "The requested time is outside the configured synthetic booking window.", field="pickup_at")
 
@@ -210,7 +210,7 @@ def _validate_schedule_window(instant: datetime, product: Product) -> None:
 def _validate_flexible_date(booked_date: date, timezone_name: str, product: Product) -> None:
     zone = _zone(timezone_name, "timezone")
     local_today = utcnow().astimezone(zone).date()
-    horizon = int(product.capabilities.get("synthetic_policy", {}).get("max_schedule_days", 30))
+    horizon = int(product.capabilities.get("synthetic_policy", {}).get("max_schedule_days", 90))
     if booked_date < local_today or booked_date > local_today + timedelta(days=horizon):
         raise ApiError(422, "schedule_out_of_policy", "The requested date is outside the configured synthetic booking window.", field="booked_local_date")
 
@@ -283,6 +283,8 @@ def _ride_data(ride: Ride) -> dict[str, Any]:
         "pickup": ride.pickup,
         "dropoff": ride.dropoff,
         "stops": ride.stops,
+        "driver_note": ride.driver_note,
+        "expense_note": ride.expense_note,
         "pickup_at": _timestamp(ride.pickup_at),
         "booked_local_date": ride.booked_local_date.isoformat() if ride.booked_local_date else None,
         "timezone": ride.timezone_name,
@@ -976,7 +978,8 @@ def create_ride():
                     pickup=quote.pickup,
                     dropoff=quote.dropoff,
                     stops=quote.stops,
-                    pickup_note=_optional_string(body.get("pickup_note"), "pickup_note", 500),
+                    driver_note=_optional_string(body.get("driver_note"), "driver_note", 500),
+                    expense_note=_optional_string(body.get("expense_note"), "expense_note", 500),
                     metadata_json=metadata,
                     pickup_at=quote.pickup_at,
                     booked_local_date=quote.booked_local_date,

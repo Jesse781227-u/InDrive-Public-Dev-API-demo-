@@ -159,7 +159,8 @@ class BoltRideProvider:
             "timezone": booking.timezone_name,
             "requester": booking.requester,
             "passenger": booking.passenger,
-            "pickup_note": booking.pickup_note,
+            "driver_note": booking.driver_note,
+            "expense_note": booking.expense_note,
         }
         response = self._request(
             "POST",

@@ -58,6 +58,13 @@ def upgrade():
     )
     op.add_column("rides", sa.Column("booking_last_reconciled_at", sa.DateTime(timezone=True), nullable=True))
 
+    # --- Align the ride notes with the Bolt Ride Booker vocabulary ----------
+    # The public Ride Booker workflow distinguishes a note for the driver from
+    # an expense note that is reported back to the company. `pickup_note` is
+    # renamed to `driver_note` and `expense_note` is added.
+    op.alter_column("rides", "pickup_note", new_column_name="driver_note")
+    op.add_column("rides", sa.Column("expense_note", sa.Text(), nullable=True))
+
     # --- Exact event bytes --------------------------------------------------
     op.add_column(
         "events",
@@ -308,6 +315,8 @@ def downgrade():
     op.drop_column("rides", "provider_booking_id")
     op.drop_column("rides", "booking_state")
     op.drop_column("rides", "booking_provider")
+    op.drop_column("rides", "expense_note")
+    op.alter_column("rides", "driver_note", new_column_name="pickup_note")
 
     for table in ("ride_estimates", "delivery_quotes", "rides", "deliveries"):
         op.drop_column(table, "routing_source_version")

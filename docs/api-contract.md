@@ -176,10 +176,15 @@ The response has `id: est_*`, `service_type: ride`, `booking_mode`, the bound sc
     "phone": "+15550102030",
     "locale": "en"
   },
-  "pickup_note": "Meet at the sample entrance",
+  "driver_note": "Meet at the sample entrance",
+  "expense_note": "Client visit - cost centre 4711",
   "metadata": {"booking_ref": "demo-42"}
 }
 ```
+
+`driver_note` and `expense_note` are separate because Bolt's Ride Booker
+treats them differently: the driver note reaches the driver, and the expense
+note reaches the company's rides report. Conflating them loses one of them.
 
 Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server validates phone syntax, consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and a `booking` block describing what is known about the downstream booking. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the guest notification is queued through the messaging adapter, and while no messaging route is connected the test control plane makes the guest action available for retrieval.
 

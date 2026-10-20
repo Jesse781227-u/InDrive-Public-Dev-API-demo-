@@ -130,7 +130,8 @@ def _build_request(session: Session, ride: Ride, idempotency_key: str) -> Bookin
         timezone_name=ride.timezone_name,
         requester=requester,
         passenger=passenger,
-        pickup_note=ride.pickup_note,
+        driver_note=ride.driver_note,
+        expense_note=ride.expense_note,
     )
 
 

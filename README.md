@@ -33,6 +33,34 @@ is the **proposal** that a Bolt product owner, platform owner, privacy owner,
 and operations owner must review and replace with an approved contract. It is
 not the Bolt contract.
 
+### What Bolt publishes, and what it does not
+
+Checked against Bolt's public material, because guessing at the product is
+worse than reading it:
+
+- **Bolt's developer portal publishes no ride API.** It publishes exactly four
+  integrations — Food, Stores, Self Service, and Micromobility ("coming soon").
+  A `/docs/business-api` route exists on the portal but its specification is
+  not served. Bolt's rider support pages state that no public or private
+  rider API is offered. **There is therefore no public Bolt ride-booking API
+  to integrate against.** The integration is necessarily an internal Bolt
+  service, a partner API granted under agreement, or this service being the
+  Ride Booker surface itself. That decision is question **Q0** in the contract
+  document, and it gates everything else.
+- **Ride Booker is access-controlled.** Access must be granted by a member of
+  the Bolt for Business team.
+- **The published workflow is:** passenger name and phone number; pickup and
+  dropoff with multiple stops; either a scheduled time or a flexible booking
+  for any time on the given date; an expense note that reaches the company's
+  rides report; a note for the driver; a vehicle type; and an SMS to the
+  passenger once the ride is booked.
+- **The scheduling horizon is 90 days**, and **vehicle classes vary by city**.
+
+This repository has been aligned to those product facts: the ride carries
+`driver_note` and `expense_note` as separate fields, the booking horizon is
+90 days, and vehicle classes are read from the downstream catalogue rather
+than configured locally.
+
 ### The rule this codebase follows
 
 > A downstream fact that is unknown is reported as unknown.
