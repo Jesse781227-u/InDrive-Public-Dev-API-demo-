@@ -84,7 +84,19 @@ ride; the passenger is the person riding. The passenger never needs a
 credential. The passenger's phone number is stored encrypted, is never
 returned by the API, and is never forwarded anywhere.
 
-## 3. The API conventions
+## 3. The API description
+
+The API describes itself. `src/rideops/openapi.json` is an OpenAPI 3.1
+document, served at `GET /openapi.json`, covering all 29 public operations.
+
+The document is checked in and verified against the application by the test
+suite: the routes, the operations, and the error codes each operation can
+return are all compared. A route that is added without being documented, or
+an error code that no longer exists, fails the build. The error catalogue
+itself is derived from the source, so it is a fact about the code rather than
+a claim in a document.
+
+## 4. The API conventions
 
 The surface follows the conventions inDrive publishes, because the product is
 meant to sit inside that ecosystem.
@@ -105,13 +117,13 @@ meant to sit inside that ecosystem.
 The endpoint list and the request and response shapes are in
 [`api-contract.md`](api-contract.md).
 
-## 4. The simulation
+## 5. The simulation
 
 The simulation is the product's dispatch engine. It is deterministic: a ride's
 identifier and its inputs determine its responses exactly, so a scenario can
 be reproduced and a test can assert on it.
 
-### 4.1 The dispatch sequence
+### 5.1 The dispatch sequence
 
 1. The requester creates a ride with an offer.
 2. The offer goes live after `SIMULATION_DISPATCH_DELAY_SECONDS`. The ride
@@ -127,7 +139,7 @@ be reproduced and a test can assert on it.
 6. The ride then progresses one step every `SIMULATION_PROGRESS_DELAY_SECONDS`
    to `COMPLETED`.
 
-### 4.2 The rules the simulation obeys
+### 5.2 The rules the simulation obeys
 
 - A counter is never below the recommended minimum fare.
 - A driver who would ask for less than the requester offered accepts it
@@ -142,7 +154,7 @@ be reproduced and a test can assert on it.
 - The simulation's pace is persisted and editable at runtime, so a
   negotiation can be watched rather than described.
 
-### 4.3 What the simulation is for
+### 5.3 What the simulation is for
 
 - **A demo that behaves.** The console shows a real negotiation, not a
   mock-up.
@@ -154,7 +166,7 @@ It is not a stub for a future integration that is promised. If a real
 platform is ever connected, the seam is `providers/`, and the simulation
 would be replaced rather than wrapped.
 
-## 5. The console
+## 6. The console
 
 `/console` is an operator surface, not a public one.
 
@@ -179,7 +191,7 @@ The console refreshes itself every four seconds, unless an operator is typing
 or the tab is hidden. The guest's one-time capability is kept for the session
 when it is retrieved, because the server will not disclose it twice.
 
-### 5.1 The guest half
+### 6.1 The guest half
 
 A flexible-date ride is not finished when it is created: the guest has to
 choose a time. The ride screen carries the **guest invitation** panel, which
@@ -190,7 +202,7 @@ guest's part, which is how the flow gets demonstrated.
 The console also creates each of the three booking modes, so the whole model is
 reachable without writing to the API by hand.
 
-## 6. The driver tool
+## 7. The driver tool
 
 `/driver-client` shares one location reading for an assigned ride. It is a
 page, not an application.
@@ -202,7 +214,7 @@ page, not an application.
 - The credential is one-time, bound to one ride, and expires within
   twenty-four hours. It is cleared before the request begins.
 
-## 7. Events and webhooks
+## 8. Events and webhooks
 
 A state change, its transition, and its event commit together. The event
 envelope is serialised once, at commit time, into the exact bytes that are
@@ -215,7 +227,7 @@ not followed, a private target is refused, and delivery is retried with
 bounded jitter until it succeeds or is dead-lettered, after which an operator
 can replay it. Per-endpoint, per-resource order is preserved.
 
-## 8. What the product does not do
+## 9. What the product does not do
 
 | Not done | Why |
 | --- | --- |
@@ -228,7 +240,7 @@ can replay it. Per-endpoint, per-resource order is preserved.
 | Decide who may book, and under what policy | There is no tenant policy model. One application, one environment. |
 | Authenticate operators against an identity provider | The console uses a shared access token and a short-lived scoped credential. |
 
-## 9. If this were to connect to a real platform
+## 10. If this were to connect to a real platform
 
 Not a commitment — a note on where the work would go, so the seam is not
 mistaken for a finished integration.

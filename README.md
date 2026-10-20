@@ -114,6 +114,24 @@ GET    /api/ride-ops/v1/webhooks ...             event delivery to a subscriber
 Full detail is in [`docs/api-contract.md`](docs/api-contract.md). The product
 itself is described in [`docs/product-contract.md`](docs/product-contract.md).
 
+### The API description
+
+The API describes itself. `src/rideops/openapi.json` is an OpenAPI 3.1
+document covering all 29 public operations, and the running service serves it
+at **`GET /openapi.json`**.
+
+The document is checked into the package rather than generated at run time, and
+the test suite verifies it against the application: every route, every
+operation, and the error codes each operation can actually return. A route
+that is added without being documented, or a documented error that no longer
+exists, fails the build.
+
+Regenerate it after changing the API:
+
+```powershell
+python scripts\build_openapi.py
+```
+
 ## Running it
 
 Requires Python 3.11 or later, PostgreSQL 15+, and Redis.
@@ -177,6 +195,7 @@ src/rideops/
   retention.py      retention and deletion policies with an audit trail
   ride_states.py    ride state machine
   ride_transitions.py  the single place a ride status changes
+  openapi.json      the OpenAPI description of the public API
   static/           the console, the driver tool, and the design system
   webhooks.py       webhook target validation, signing, retry policy
   webhook_service.py  endpoint management, fan-out, delivery execution

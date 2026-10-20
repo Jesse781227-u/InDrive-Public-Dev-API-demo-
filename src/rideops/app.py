@@ -289,6 +289,32 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     def driver_client():
         return send_from_directory(app.static_folder, "driver-client.html")
 
+    @app.get("/openapi.json")
+    def openapi_document():
+        """The OpenAPI description of this API.
+
+        It is served from the checked-in document, so the description a client
+        reads is the one the test suite verifies against the application.
+        """
+        from pathlib import Path
+
+        document = Path(__file__).parent / "openapi.json"
+        if not document.is_file():
+            return jsonify(
+                {
+                    "meta": {
+                        "code": 404,
+                        "reason": "resource_not_found",
+                        "message": "The API description is not available.",
+                        "title": "Not found",
+                    }
+                }
+            ), 404
+        return Response(
+            document.read_text(encoding="utf-8"),
+            content_type="application/json",
+        )
+
     @app.get("/console")
     def console():
         """The ride operations console.
