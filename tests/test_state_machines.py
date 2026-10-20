@@ -1,6 +1,6 @@
 import unittest
 
-from indrive_ops.delivery_states import (
+from rideops.delivery_states import (
     TERMINAL_DELIVERY_STATUSES,
     DeliveryActor,
     DeliveryStatus,
@@ -8,7 +8,7 @@ from indrive_ops.delivery_states import (
     initial_delivery_status,
     validate_delivery_transition,
 )
-from indrive_ops.ride_states import (
+from rideops.ride_states import (
     TERMINAL_RIDE_STATUSES,
     RideActor,
     RideMode,

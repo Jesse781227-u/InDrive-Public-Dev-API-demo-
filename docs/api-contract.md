@@ -1,8 +1,8 @@
-# inDrive Ride Operations API Contract
+# RideOps API Contract
 
-This contract defines the HTTP surface of the inDrive ride operations service: product discovery, fare estimates, booking, negotiation, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
+This contract defines the HTTP surface of the RideOps product: product discovery, fare estimates, booking, negotiation, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
 
-**Status.** This document describes the repository's own proposal. It is **not** an approved inDrive API contract. The proposed downstream integration is specified separately, and must be replaced with the approved version, in [`indrive-integration-contract.md`](indrive-integration-contract.md).
+**Status.** This document describes the product's own API. The product is standalone: it is not integrated with any ride platform, and the behaviour below is produced by a local simulation. The product design is set out in [`product-contract.md`](product-contract.md).
 
 ## 1. Contract choices
 
@@ -12,24 +12,24 @@ Use `POST /v1/ride-estimates` and `POST /v1/delivery-quotes`, not one polymorphi
 
 ### Shared contract conventions
 
-- All resource routes begin `/api/ride-ops/v1`. inDrive's URL convention is `/api/{namespace}/v1/{resource}`; the namespace separates APIs developed by different teams, and this service is one.
+- All resource routes begin `/api/ride-ops/v1`. The URL convention is `/api/{namespace}/v1/{resource}`; the namespace separates APIs developed by different teams, and this product is one.
 - App/environment-scoped API key or client-credentials auth. Separate `test` and `live`.
-- **Live mutations require a connected downstream booking system.** A deployment whose `RIDE_PROVIDER` is `sandbox` refuses `/v1` mutations in the `live` environment with `403 environment_read_only`. A local record would otherwise be the only record, and would silently diverge from whatever actually dispatched the ride.
+- **Live mutations can be made read-only.** A deployment sets `LIVE_MUTATIONS_ENABLED=false` to refuse `/v1` mutations in the `live` environment with `403 environment_read_only`.
 - Example scopes: `products:read`, `ride_estimates:write`, `delivery_quotes:write`, `rides:read`, `rides:write`, `deliveries:read`, `deliveries:write`, `webhooks:read`, `webhooks:write`, `events:read`, `keys:read`, `keys:write`, `applications:read`, `applications:write`. Scope does not imply another scope.
-- API mutations carry a client-generated `idempotency_key` UUID in the request body, as inDrive's guideline specifies. The `Idempotency-Key` header is accepted as an alternative. Device location writes instead use a required payload `update_id` UUID so retries are bound to the report. Errors use a stable JSON `error.code`, request ID, and correct HTTP status. Every response includes `X-Request-Id`; collection pages use opaque app/environment/filter-bound cursors.
+- API mutations carry a client-generated `idempotency_key` UUID in the request body, so a retry can never create a second ride. The `Idempotency-Key` header is accepted as an alternative. Device location writes instead use a required payload `update_id` UUID so retries are bound to the report. Errors use the `meta` envelope with a stable `meta.reason`, the request ID as `meta.debug_id`, and the correct HTTP status. Every response includes `X-Request-Id`; collection pages use opaque app/environment/filter-bound cursors.
 - Resources use opaque IDs; times use RFC 3339 UTC except requested local scheduling fields, which also identify an IANA time zone and explicit offset when ambiguous; currency uses ISO code and integer minor units.
-- Resources carry an `etag` holding their version. A `PATCH` may send it back in `If-Match`; a mismatch is `412 Precondition Failed`, as inDrive's guideline requires.
+- Resources carry an `etag` holding their version. A `PATCH` may send it back in `If-Match`; a mismatch is `412 Precondition Failed`.
 - No API returns or accepts raw credentials through query strings. Secrets appear once, are never logged, and webhook consumers verify the raw request body signature.
 - Guest action capability is a separate one-ride/one-operation secret, never a ride ID. No guest listing/read-by-ride-ID route exists.
 - Fixture inputs are rejected by runtime quote routes. Test fixtures are isolated and explicitly labeled.
 
 ### Prices and routes name their source
 
-Every quote and every booking record states where its price and its route came from, and which version of that source was used: `pricing_source`, `pricing_source_version`, `routing_source`, `routing_source_version`. A price that cannot name its source is not issued; a request against a product with no usable pricebook fails with `503 pricing_unconfigured`.
+Every quote and every ride states where its recommended fare and its route came from, and which version of that source was used: `fare_source`, `fare_source_version`, `routing_source`, `routing_source_version`. A fare that cannot name its source is not issued; a request against a product with no usable fare table fails with `503 pricing_unconfigured`.
 
 ### The fare is negotiated, not looked up
 
-inDrive's fare model is peer to peer. The platform publishes a **recommended
+The fare model is peer to peer. The platform publishes a **recommended
 minimum bidding fare** for a route; the requester proposes what to pay, and
 drivers accept, counter, or decline. There is no fixed price and therefore no
 price range.
@@ -57,36 +57,35 @@ The negotiation itself is visible:
   a new offer instead. The ride returns to `OFFERED` and the previous offers
   are closed.
 - **The fare cannot be changed once the ride is `DRIVER_ASSIGNED`.** This
-  matches inDrive's rule that the fare can only be changed while the offer is
+  matches the rule that the fare can only be changed while the offer is
   still open.
 
 A quote does not reserve a driver.
 
-### The booking is owned downstream
+### The dispatch is simulated
 
-`POST /api/ride-ops/v1/rides` returns `202 Accepted`. It commits the local ride, its transition, its event, and any webhook delivery intent, and then queues durable work for the worker. The worker submits the order to the owning downstream system outside any lock-holding transaction.
+`POST /api/ride-ops/v1/rides` returns `202 Accepted`. It commits the ride, its transition, its event, and any webhook delivery intent, and then queues durable work for the worker. The worker puts the offer on the table and collects the simulated drivers' responses, outside any lock-holding transaction.
 
-The idempotency key sent downstream is derived from the ride's public identifier and never changes, so a retry of the same ride resolves to the same downstream order.
+The dispatch is idempotent: a ride's identifier determines its responses exactly, so a replayed ride is the same ride.
 
 `booking.state` reports what is known:
 
 | State | Meaning |
 | --- | --- |
-| `local` | No downstream system owns the booking; the local record is authoritative. |
-| `pending` | The booking has not yet been submitted downstream. |
-| `submitting` | A submission is in flight. |
-| `submitted` | The downstream system accepted the booking and returned its identifier. |
-| `uncertain` | The submission may or may not have been committed. It is reconciled by reading the booking back, and it is never resubmitted blindly. |
-| `failed` | The downstream system refused the booking, or the booking could not be found during reconciliation. |
-| `reconciled` | The downstream booking has been read back and the local ride follows it. |
+| `pending` | The offer has not gone live yet. |
+| `responded` | The offer is live and the simulated drivers have responded. |
+| `assigned` | A driver was chosen, by the requester or by the offer lapsing. |
+| `unconfirmed` | The dispatch was simulated as never confirming. |
+| `failed` | The dispatch could not be simulated. |
+| `cancelled` | The ride was cancelled. |
 
-A downstream failure is never converted into a successful-looking local state.
+A dispatch failure is never converted into a successful-looking state.
 
 ## 2. v1 endpoint map
 
 **Status** lists the success code. Every route requires valid app/environment auth except scoped guest action routes and explicitly labeled control-plane operations.
 
-This table defines the v1 target contract. The implementation status of each route is summarised in the README. External routing, dispatch, courier, and payment providers are not connected; the pricing, booking, and messaging adapters are implemented against a proposed contract and carry no inDrive approval.
+This table is the v1 contract. The implementation status of each route is summarised in the README. No outside ride platform, dispatcher, or messaging route is connected: the dispatch and the passenger messaging are produced by the local simulation.
 
 | Method | Path | Purpose | Required scope | Success |
 |---|---|---|---|---|
@@ -98,7 +97,7 @@ This table defines the v1 target contract. The implementation status of each rou
 | `POST` | `/api/ride-ops/v1/applications/me/api-keys` | Create key; secret returned once. **Not implemented.** Provisioning is an operator action today. | `keys:write` | `201` |
 | `POST` | `/api/ride-ops/v1/applications/me/api-keys/{key_id}/rotate` | Rotate key. **Not implemented.** | `keys:write` | `201` |
 | `DELETE` | `/api/ride-ops/v1/applications/me/api-keys/{key_id}` | Revoke key. **Not implemented.** | `keys:write` | `204` |
-| `GET` | `/api/ride-ops/v1/products` | List operator-configured products. Availability comes from the downstream catalogue when one is connected, and is `unconfigured` otherwise. | `products:read` | `200` |
+| `GET` | `/api/ride-ops/v1/products` | List the configured ride types. | `products:read` | `200` |
 | `GET` | `/api/ride-ops/v1/products/{product_id}` | Read product/capability summary. | `products:read` | `200` |
 | `POST` | `/api/ride-ops/v1/ride-estimates` | Quote passenger journey for selected ride product and booking mode. | `ride_estimates:write` | `201` |
 | `POST` | `/api/ride-ops/v1/delivery-quotes` | Quote parcel movement for delivery product and package. Deferred in the first release. | `delivery_quotes:write` | `201` |
@@ -128,7 +127,7 @@ This table defines the v1 target contract. The implementation status of each rou
 | `GET` | `/api/ride-ops/v1/events` | App event feed; filters by event type/resource/date. | `events:read` | `200` |
 | `GET` | `/api/ride-ops/v1/events/{event_id}` | Read immutable event. | `events:read` | `200` |
 
-No driver/courier directory, direct messaging, passenger account, payment, provider-routing, booking marketplace, Reserve or hourly ride API is included.
+No driver/courier directory, direct messaging, passenger account, payment, routing, or booking marketplace is included.
 
 ### Deferred surfaces
 
@@ -165,7 +164,7 @@ Examples use placeholder values and are intentionally nonfunctional. Sample IDs,
     "service_area": {"id": "area_sample", "timezone": "Europe/Example"},
     "currency": "EUR",
     "availability": "unconfigured",
-    "availability_source": "no_dispatch_provider",
+    "availability_source": "local_simulation",
     "environment": "test"
   }],
   "has_more": false,
@@ -193,7 +192,7 @@ Delivery products use `service_type: "delivery"` and `capabilities.package_const
 
 For `on_demand`, omit all schedule fields. For `scheduled`, provide `pickup_at` RFC 3339 with offset and `timezone`; for `flexible_date`, provide local date/time zone but no `pickup_at`. The endpoint rejects fields inappropriate to its `booking_mode`. The estimate binds the mode and schedule/date so `POST /v1/rides` cannot change quote intent.
 
-The response has `id: est_*`, `service_type: ride`, `booking_mode`, the bound schedule, the route and stops, the recommended fare with currency, `fare.source`, `fare.source_version`, `route_source`, `route_source_version`, `availability`, `availability_source`, the expiry, and the environment. `distance_meters` and `duration_seconds` are `null` while no routing source is connected. A quote does not reserve a driver. Missing or invalid fare-table configuration returns `503 pricing_unconfigured`; an unreachable fare source returns `503 provider_unavailable`.
+The response has `id: est_*`, `service_type: ride`, `booking_mode`, the bound schedule, the route and stops, the recommended fare with currency, `fare.source`, `fare.source_version`, `route_source`, `route_source_version`, `availability`, `availability_source`, the expiry, and the environment. `distance_meters` and `duration_seconds` are `null` while no routing source is connected. A quote does not reserve a driver. Missing or invalid fare-table configuration returns `503 pricing_unconfigured`.
 
 ### Guest ride creation (requester and passenger are distinct)
 
@@ -220,22 +219,23 @@ The response has `id: est_*`, `service_type: ride`, `booking_mode`, the bound sc
 }
 ```
 
-`driver_note` and `expense_note` are separate because inDrive
-treats them differently: the driver note reaches the driver, and the expense
-note reaches the company's rides report. Conflating them loses one of them.
+`driver_note` and `expense_note` are separate because they go to different
+places: the driver note reaches the driver, and the expense note reaches the
+company's rides report. Conflating them loses one of them.
 
 `offered_fare` is what the requester proposes. It defaults to the quote's
-recommended fare, which is what inDrive's app pre-fills, and it may not be
+recommended fare, which is what the app pre-fills, and it may not be
 below it. `idempotency_key` is a client-generated UUID.
 
-Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server validates phone syntax, consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and a `booking` block describing what is known about the downstream booking. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the guest notification is queued through the messaging adapter, and while no messaging route is connected the test control plane makes the guest action available for retrieval.
+Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server validates phone syntax, consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and a `dispatch` block describing what is known about the dispatch. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the guest notification is simulated, and the test control plane makes the guest action available for retrieval.
 
 The `booking` block:
 
 ```json
 {
   "booking": {
-    "provider": "indrive",
+    "mode": "simulated",
+    "simulated": true,
     "state": "pending",
     "provider_booking_id": null,
     "error_code": null,
@@ -245,7 +245,7 @@ The `booking` block:
 }
 ```
 
-`state` is `local` when no downstream system owns the booking, and otherwise one of `pending`, `submitting`, `submitted`, `uncertain`, `failed`, or `reconciled`.
+`state` is one of `pending`, `responded`, `assigned`, `unconfirmed`, `failed`, or `cancelled`.
 
 Guest time selection uses `Authorization: GuestAction <single-use-token>`, a required `Idempotency-Key`, and body:
 
@@ -314,7 +314,7 @@ Errors use an application/problem+json-compatible body such as:
 }
 ```
 
-This is inDrive's published error shape. `meta.code` repeats the HTTP status so
+This is the error shape the product publishes. `meta.code` repeats the HTTP status so
 a client need not read it twice, `meta.reason` is the stable machine-readable
 code to branch on, `meta.message` and `meta.title` are for people, and
 `meta.debug_id` ties the failure to the server logs.
@@ -347,13 +347,13 @@ Delivery headers:
 
 | Header | Value |
 | --- | --- |
-| `X-InDrive-Event-Id` | The event's public identifier. |
-| `X-InDrive-Event-Type` | The event type. |
-| `X-InDrive-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
-| `X-InDrive-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
-| `X-InDrive-Signature-Version` | The secret version that signed the request. |
-| `X-InDrive-Delivery-Id` | The delivery's public identifier. |
-| `X-InDrive-Attempt` | The attempt number, starting at 1. |
+| `X-RideOps-Event-Id` | The event's public identifier. |
+| `X-RideOps-Event-Type` | The event type. |
+| `X-RideOps-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
+| `X-RideOps-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
+| `X-RideOps-Signature-Version` | The secret version that signed the request. |
+| `X-RideOps-Delivery-Id` | The delivery's public identifier. |
+| `X-RideOps-Attempt` | The attempt number, starting at 1. |
 
 Rules:
 
@@ -382,9 +382,13 @@ A delivery is claimed in one transaction, the outbound request is performed outs
 - On-demand, fixed scheduled and flexible-date are distinct ride booking modes; scheduled dispatch is an explicit persisted window. Delivery uses courier-specific resource/status fields and separate courier assignments/locations.
 - `GET /v1/products` exposes `service_type`. The quoted routes separate service schemas. Shared auth, cursor, errors, idempotency, events and webhooks do not merge ride/delivery resources.
 - Service-area policy defines schedule dates/windows, time-zone handling, expiry, dispatch lead, search deadline, cancel/reschedule cutoff, and delivery package limits.
-- **A ride's status is changed by the app, the guest capability, the scheduler, an authorized device, or the downstream provider — and by nothing else.** A `provider` actor appears in the transition history when the owning system reported the change. The local operator command remains a development workflow and never implies a dispatch.
-- **The provider owns the booking.** The local ride is a projection of the downstream booking. A provider-reported status further along the ride's lifecycle advances the local record through the intermediate states, recording each transition, so the two never diverge silently.
-- The local environment has no downstream catalogue, pricing, booking, or messaging route. Demo products carry fixed test-only pricebook fixtures, marked in responses; route distance and ETA are unavailable and availability is `unconfigured`.
-- The live environment requires `RIDE_PROVIDER=indrive`. With no downstream booking system connected, `/v1` mutations in the `live` environment are refused with `403 environment_read_only`.
+- **A ride's status is changed by the app, the guest capability, the scheduler, an
+  authorized device, or the simulation - and by nothing else.** A `simulation`
+  actor appears in the transition history when the simulation moved the ride on.
+  The operator command remains a development workflow and never implies a
+  dispatch.
+- **The simulation drives the dispatch.** The offer goes live, the simulated drivers respond, and the ride advances through the intermediate states one transition at a time, so the history shows every state it passed through.
+- Demo products carry a fixed test-only recommended-fare table, marked in responses; route distance and ETA are unavailable, and the fare source is reported alongside the fare.
+- A deployment can set `LIVE_MUTATIONS_ENABLED=false` to refuse `/v1` mutations in the `live` environment with `403 environment_read_only`.
 
 The `/driver-client` browser integration requires HTTPS except for localhost, explicit user action, browser/OS location permission, an enrolled device, and secure delivery of the short-lived credential. It submits device-reported data; the API cannot verify the sensor source or device integrity. A reported location is never proof of identity or proof of pickup. Delivery progression requires an authorized courier workflow that does not yet exist.

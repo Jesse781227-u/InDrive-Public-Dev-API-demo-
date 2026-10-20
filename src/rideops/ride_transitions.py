@@ -12,10 +12,11 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from indrive_ops.auth import Principal
-from indrive_ops.db import Ride, RideTransition
-from indrive_ops.repository import emit_event
-from indrive_ops.ride_states import (
+from rideops.auth import Principal
+from rideops.db import Ride, RideTransition
+from rideops.repository import emit_event
+from rideops.ride_states import (
+    RIDE_PROGRESS_CHAIN,
     InvalidRideTransition,
     RideActor,
     RideMode,
@@ -132,4 +133,38 @@ def transition_ride_or_raise(
         )
     except InvalidRideTransition:
         return False
+    return True
+
+
+def advance_along_chain(
+    session: Session,
+    ride: Ride,
+    target: RideStatus,
+    actor: RideActor = RideActor.SIMULATION,
+) -> bool:
+    """Advance a ride through the intermediate states up to ``target``.
+
+    A ride that is dispatched, negotiated, and driven passes through an
+    ordered set of states. When something further along is reached - the
+    simulation put the offer live, or a driver was assigned - the ride is
+    advanced one state at a time so that every state it passed through is
+    recorded.
+    """
+    chain = list(RIDE_PROGRESS_CHAIN)
+    if target not in chain:
+        return False
+    target_index = chain.index(target)
+    current = RideStatus(ride.status)
+    if current in chain:
+        current_index = chain.index(current)
+        if current_index >= target_index:
+            return True
+        steps = chain[current_index + 1 : target_index + 1]
+    else:
+        steps = chain[: target_index + 1]
+    for step in steps:
+        if not transition_ride_or_raise(
+            session, ride, step, f"ride.{step.value.lower()}", actor
+        ):
+            return False
     return True

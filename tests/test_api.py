@@ -9,9 +9,9 @@ from sqlalchemy import select
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from indrive_ops import create_app
-from indrive_ops.auth import credential_digest
-from indrive_ops.db import (
+from rideops import create_app
+from rideops.auth import credential_digest
+from rideops.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -33,7 +33,7 @@ from indrive_ops.db import (
     RideTransition,
     RequestObservation,
 )
-from indrive_ops.worker import process_one
+from rideops.worker import process_one
 
 
 class InMemoryRedis:
@@ -759,7 +759,7 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(delivery.json["id"].startswith("dqt_"))
         self.assertEqual(delivery.json["service_type"], "delivery")
 
-    def test_quote_fails_when_no_pricebook_is_configured(self):
+    def test_quote_fails_when_no_fare_table_is_configured(self):
         with Session(self.app.extensions["database_engine"]) as session, session.begin():
             product = session.scalar(select(Product).where(Product.public_id == self.ride_product_id))
             product.capabilities = {"booking_modes": ["on_demand"]}
@@ -816,7 +816,9 @@ class ApiTests(unittest.TestCase):
         engine = self.app.extensions["database_engine"]
         with Session(engine) as session:
             self.assertEqual(session.scalar(select(func.count()).select_from(Event)), 1)
-            self.assertEqual(session.scalar(select(func.count()).select_from(OutboxJob)), 0)
+            # Creating a ride queues exactly one simulated dispatch, and nothing else.
+            queued = session.scalars(select(OutboxJob)).all()
+            self.assertEqual([job.job_type for job in queued], ["simulate_ride_dispatch"])
 
     def test_resources_are_not_visible_to_another_application(self):
         quote = self.ride_estimate()

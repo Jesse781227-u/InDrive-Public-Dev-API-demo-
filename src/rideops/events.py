@@ -12,7 +12,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from indrive_ops.db import Event
+from rideops.db import Event
 
 API_VERSION = "v1"
 

@@ -23,7 +23,7 @@ import socket
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from indrive_ops.errors import ApiError
+from rideops.errors import ApiError
 
 _ALLOWED_SCHEMES = {"https"}
 _ALLOWED_PORTS = {443}

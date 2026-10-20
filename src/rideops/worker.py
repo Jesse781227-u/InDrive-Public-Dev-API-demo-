@@ -38,21 +38,22 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from indrive_ops.booking_sync import (
-    change_booking,
-    deliver_guest_notification,
-    reconcile_booking,
-    schedule_reconciliation,
-    submit_booking_phased,
+from rideops.dispatch import (
+    DISPATCH_FAILED,
+    DISPATCH_UNCONFIRMED,
+    advance_ride,
+    close_negotiation,
+    dispatch_ride,
+    notify_guest,
 )
-from indrive_ops.db import Event, GuestAction, OutboxJob, RequestObservation, Ride
-from indrive_ops.providers.registry import ProviderBundle
-from indrive_ops.ride_states import RideActor, RideMode, RideStatus
-from indrive_ops.ride_transitions import ride_principal as _ride_principal
-from indrive_ops.ride_transitions import transition_ride
-from indrive_ops.repository import schedule_job
-from indrive_ops.retention import RetentionResult, run_retention
-from indrive_ops.webhook_service import (
+from rideops.db import Event, GuestAction, OutboxJob, RequestObservation, Ride
+from rideops.providers.registry import ProviderBundle
+from rideops.ride_states import RideActor, RideMode, RideStatus
+from rideops.ride_transitions import ride_principal as _ride_principal
+from rideops.ride_transitions import transition_ride
+from rideops.repository import schedule_job
+from rideops.retention import RetentionResult, run_retention
+from rideops.webhook_service import (
     claim_due_delivery,
     complete_attempt,
     prepare_attempt,
@@ -164,18 +165,16 @@ def _claim_job(engine) -> ClaimedJob | None:
 
 def _execute_job(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
     try:
-        if job.job_type == "schedule_flexible_ride":
+        if job.job_type in {"schedule_flexible_ride", "expire_flexible_booking"}:
             _run_ride_job(engine, job)
-        elif job.job_type == "expire_flexible_booking":
-            _run_ride_job(engine, job)
-        elif job.job_type == "submit_ride_booking":
-            _run_submit_booking(engine, providers, job)
-        elif job.job_type == "reconcile_ride_booking":
-            _run_reconcile_booking(engine, providers, job)
-        elif job.job_type == "deliver_guest_notification":
+        elif job.job_type == "simulate_ride_dispatch":
+            _run_dispatch(engine, providers, job)
+        elif job.job_type == "simulate_ride_negotiation_end":
+            _run_negotiation_end(engine, providers, job)
+        elif job.job_type == "simulate_ride_progress":
+            _run_ride_progress(engine, job)
+        elif job.job_type == "simulate_guest_notification":
             _run_guest_notification(engine, providers, job)
-        elif job.job_type in {"cancel_ride_booking", "reschedule_ride_booking"}:
-            _run_booking_change(engine, providers, job)
         elif job.job_type == "run_retention":
             _run_retention(engine, job)
         elif job.job_type in _DEAD_LETTER_CODES:
@@ -292,18 +291,24 @@ def _run_ride_job(engine, job: ClaimedJob) -> None:
                         "ride.scheduled",
                         RideActor.SCHEDULER,
                     )
-                    # The pickup time is now known, so the booking can be
-                    # submitted to the owning downstream system.
-                    if ride.booking_state == "pending":
+                    # The pickup time is now known, so the ride can be
+                    # dispatched and its offer put live.
+                    if ride.dispatch_state == "pending":
                         schedule_job(
                             session,
                             principal=_ride_principal(ride),
-                            job_type="submit_ride_booking",
+                            job_type="simulate_ride_dispatch",
                             payload={
                                 "ride_id": ride.public_id,
                                 "expected_version": ride.version,
                             },
-                            dedupe_key=f"ride:{ride.public_id}:booking-submit",
+                            dedupe_key=f"ride:{ride.public_id}:dispatch",
+                            run_at=_now()
+                            + timedelta(
+                                seconds=int(
+                                    _worker_config(engine).get("SIMULATION_DISPATCH_DELAY_SECONDS", 6)
+                                )
+                            ),
                         )
             row = session.get(OutboxJob, job.id)
             if row is not None:
@@ -314,61 +319,34 @@ def _run_ride_job(engine, job: ClaimedJob) -> None:
         session.close()
 
 
-def _run_submit_booking(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
-    if providers is None or not providers.booking_is_external:
-        _dead_letter(engine, job, "booking_provider_unconfigured")
+def _run_dispatch(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
+    """Put the requester's offer live and collect the simulated responses."""
+    if providers is None:
+        _dead_letter(engine, job, "simulation_unavailable")
         return
     ride_public_id = job.payload.get("ride_id")
     if not isinstance(ride_public_id, str):
         _dead_letter(engine, job, "invalid_job_payload")
         return
-    outcome = submit_booking_phased(
+    outcome = dispatch_ride(
         engine,
         providers,
         ride_public_id=ride_public_id,
         application_id=job.application_id,
         environment=job.environment,
     )
-    if outcome.state in {"submitted", "reconciled"}:
-        _schedule_next_reconciliation(engine, providers, job, ride_public_id)
+    if outcome.state in {DISPATCH_FAILED, DISPATCH_UNCONFIRMED}:
         _complete_job(engine, job)
         return
-    if outcome.state == "uncertain":
-        # Do not retry the submission: the outcome may already exist
-        # downstream. Reconcile instead.
-        _schedule_next_reconciliation(engine, providers, job, ride_public_id)
+    if outcome.state in {"responded", "assigned"}:
+        _schedule_negotiation_end(engine, job, ride_public_id)
         _complete_job(engine, job)
         return
-    _retry_job(engine, job, outcome.error_code or "booking_submission_failed")
+    _complete_job(engine, job)
 
 
-def _run_reconcile_booking(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
-    if providers is None or not providers.booking_is_external:
-        _dead_letter(engine, job, "booking_provider_unconfigured")
-        return
-    ride_public_id = job.payload.get("ride_id")
-    if not isinstance(ride_public_id, str):
-        _dead_letter(engine, job, "invalid_job_payload")
-        return
-    outcome = reconcile_booking(
-        engine,
-        providers,
-        ride_public_id=ride_public_id,
-        application_id=job.application_id,
-        environment=job.environment,
-    )
-    if outcome.state in {"reconciled", "failed"}:
-        _complete_job(engine, job)
-        return
-    _retry_job(engine, job, outcome.error_code or "booking_reconcile_failed")
-
-
-def _schedule_next_reconciliation(
-    engine,
-    providers: ProviderBundle,
-    job: ClaimedJob,
-    ride_public_id: str,
-) -> None:
+def _schedule_negotiation_end(engine, job: ClaimedJob, ride_public_id: str) -> None:
+    """Queue the moment the offer stops attracting responses."""
     session = Session(engine)
     try:
         with session.begin():
@@ -381,59 +359,89 @@ def _schedule_next_reconciliation(
             )
             if ride is None:
                 return
-            schedule_reconciliation(
+            window = int(_worker_config(engine).get("SIMULATION_OFFER_WINDOW_SECONDS", 120))
+            schedule_job(
                 session,
-                application_id=ride.application_id,
-                environment=ride.environment,
-                ride_public_id=ride.public_id,
-                run_at=_now() + timedelta(seconds=30),
-                generation=ride.schedule_generation,
+                principal=_ride_principal(ride),
+                job_type="simulate_ride_negotiation_end",
+                payload={"ride_id": ride.public_id},
+                dedupe_key=f"ride:{ride.public_id}:negotiation-end",
+                run_at=_now() + timedelta(seconds=window),
             )
     finally:
         session.close()
 
 
-def _run_booking_change(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
-    if providers is None or not providers.booking_is_external:
-        _dead_letter(engine, job, "booking_provider_unconfigured")
-        return
+def _run_negotiation_end(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
+    """Close the negotiation: a simulated driver accepts the offered fare."""
     ride_public_id = job.payload.get("ride_id")
     if not isinstance(ride_public_id, str):
         _dead_letter(engine, job, "invalid_job_payload")
         return
-    change = "cancel" if job.job_type == "cancel_ride_booking" else "reschedule"
-    pickup_at = None
-    if change == "reschedule":
-        raw = job.payload.get("pickup_at")
-        if not isinstance(raw, str):
-            _dead_letter(engine, job, "invalid_job_payload")
-            return
-        pickup_at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    outcome = change_booking(
+    outcome = close_negotiation(
         engine,
         providers,
         ride_public_id=ride_public_id,
         application_id=job.application_id,
         environment=job.environment,
-        change=change,
-        pickup_at=pickup_at,
     )
-    if outcome in {"succeeded", "missing"}:
-        _complete_job(engine, job)
+    if outcome.state == "assigned":
+        _schedule_progress(engine, job, ride_public_id)
+    _complete_job(engine, job)
+
+
+def _schedule_progress(engine, job: ClaimedJob, ride_public_id: str) -> None:
+    """Queue the next step of the ride's simulated progress."""
+    session = Session(engine)
+    try:
+        with session.begin():
+            ride = session.scalar(
+                select(Ride).where(
+                    Ride.public_id == ride_public_id,
+                    Ride.application_id == job.application_id,
+                    Ride.environment == job.environment,
+                )
+            )
+            if ride is None:
+                return
+            delay = int(_worker_config(engine).get("SIMULATION_PROGRESS_DELAY_SECONDS", 8))
+            schedule_job(
+                session,
+                principal=_ride_principal(ride),
+                job_type="simulate_ride_progress",
+                payload={"ride_id": ride.public_id},
+                dedupe_key=f"ride:{ride.public_id}:progress:{ride.event_sequence}",
+                run_at=_now() + timedelta(seconds=delay),
+            )
+    finally:
+        session.close()
+
+
+def _run_ride_progress(engine, job: ClaimedJob) -> None:
+    """Move a ride one step further along its simulated progress."""
+    ride_public_id = job.payload.get("ride_id")
+    if not isinstance(ride_public_id, str):
+        _dead_letter(engine, job, "invalid_job_payload")
         return
-    _retry_job(engine, job, outcome if outcome != "failed" else "booking_change_failed")
+    result = advance_ride(
+        engine,
+        ride_public_id=ride_public_id,
+        application_id=job.application_id,
+        environment=job.environment,
+    )
+    if result in {"driver_arriving", "driver_arrived", "trip_started"}:
+        _schedule_progress(engine, job, ride_public_id)
+    _complete_job(engine, job)
 
 
 def _run_guest_notification(engine, providers: ProviderBundle | None, job: ClaimedJob) -> None:
-    if providers is None or not providers.notifications_are_external:
-        _dead_letter(engine, job, "messaging_provider_unconfigured")
-        return
+    """Simulate the guest's time-selection invitation."""
     ride_public_id = job.payload.get("ride_id")
     notification_public_id = job.payload.get("notification_id")
     if not isinstance(ride_public_id, str) or not isinstance(notification_public_id, str):
         _dead_letter(engine, job, "invalid_job_payload")
         return
-    outcome = deliver_guest_notification(
+    outcome = notify_guest(
         engine,
         providers,
         ride_public_id=ride_public_id,
@@ -441,7 +449,7 @@ def _run_guest_notification(engine, providers: ProviderBundle | None, job: Claim
         application_id=job.application_id,
         environment=job.environment,
     )
-    if outcome in {"sent", "missing"}:
+    if outcome in {"simulated", "missing"}:
         _complete_job(engine, job)
         return
     _retry_job(engine, job, "notification_delivery_failed")

@@ -190,9 +190,8 @@ The definitions in this section now match the implemented ORM and the migration 
 
 ### 3.8 The peer-to-peer fare model and driver offers
 
-Migration `c4e7b9a2d5f1` replaces the fixed price range with inDrive's
-negotiated fare, and adds the table that makes a counter-offer a first-class
-record.
+Migration `c4e7b9a2d5f1` replaces the fixed price range with the negotiated
+fare, and adds the table that makes a counter-offer a first-class record.
 
 **Fare columns.** `ride_estimates` and `delivery_quotes` carry a single
 `recommended_fare_minor` — the recommended minimum bidding fare for the route.
@@ -318,29 +317,31 @@ Deletion never cascades into ride, delivery, transition, or webhook history. The
 
 ### 6.3 Still unresolved
 
-Backup retention, replica and archive handling, regional data residency, key custody for the encryption keys, and the operator access policy for passenger data are deployment decisions that have not been made. They are listed in [`indrive-integration-contract.md`](indrive-integration-contract.md) §6 and §7.
+Backup retention, replica and archive handling, regional data residency, key custody for the encryption keys, and the operator access policy for passenger data are deployment decisions that have not been made. They are listed in [`product-contract.md`](product-contract.md).
 
 ## 7. Open assumptions
 
-- The catalogue, pricing, availability, booking, and messaging adapters are implemented against the **proposed** contract in [`indrive-integration-contract.md`](indrive-integration-contract.md). No inDrive system is connected and no contract has been approved.
-- Demo product pricebooks are fixed `test_fixture` amounts. Runtime quotes carry the price and route source and version; a request without a valid pricebook configuration fails with `pricing_unconfigured`.
-- The worker handles flexible-booking scheduling and expiry, downstream booking submission and reconciliation, webhook delivery, and retention. All delivery requests remain pending until a future authorized courier workflow exists.
+- The provider seam exists with one implementation, the local simulation. There is no outside system to integrate with, and the seam is not a promised integration.
+- Demo products carry a fixed `test_fixture` recommended fare. Runtime quotes carry the fare and route source and version; a request without a valid fare table fails with `pricing_unconfigured`.
+- The worker handles flexible-booking scheduling and expiry, the simulated dispatch, webhook delivery, and retention. All delivery requests remain pending; the delivery surface is off by default.
 - Device-reported location requires an enrolled device, OS/browser permission, HTTPS except localhost, an explicit device action, and an authorized ride assignment. Browser/OS geolocation may use GPS, Wi-Fi, or other sources; the server trusts the submitted values and does not verify device or sensor integrity. Device observation and server receipt times are persisted separately.
 - Request metrics retain a timestamped observation (environment, source class, route endpoint, method, status and latency) without request content or personal identifiers.
 - Credential rotation, production key management, and formal operator identity/authorization remain unresolved implementation work.
 
 ## 8. Runtime migration and ORM boundary
 
-The target design above is broader than deployed ORM tables; it must not be read as implemented functionality. Current Alembic/ORM persistence includes applications, environment grants, scopes/credentials, products, separate quotes and rides/deliveries, transition histories, guest actions, operator-created and provider-supplied ride driver summaries/assignments, short-lived device credentials, append-only device-reported location observations, immutable events with their exact wire bytes, idempotency records, outbox jobs, request observations, idempotent device status updates, webhook endpoints and secret versions, webhook deliveries and attempts, downstream provider call outcomes, and the retention audit trail. Tenant/environment composite constraints and quote/resource uniqueness are used where modeled.
+The target design above is broader than deployed ORM tables; it must not be read as implemented functionality. Current Alembic/ORM persistence includes applications, environment grants, scopes/credentials, products, separate quotes and rides/deliveries, transition histories, guest actions, operator-created and simulated ride driver summaries/assignments, short-lived device credentials, append-only device-reported location observations, immutable events with their exact wire bytes, idempotency records, outbox jobs, request observations, idempotent device status updates, webhook endpoints and secret versions, webhook deliveries and attempts, dispatch call outcomes, and the retention audit trail. Tenant/environment composite constraints and quote/resource uniqueness are used where modeled.
 
 Migration `b4f20d6a9c11` adds nullable route/ETA columns and `pricing_source`/`routing_source` to quote and resource rows; persists driver-summary source and device-report provenance; removes delivery quote scenario and guest-notification simulation storage; removes test-only database constraints on device credentials/reports; creates `ride_driver_status_updates` and `request_observations`. Migration `c6e81a7b4d20` renames location provenance from `driver_device_gps` to `driver_device_reported`; this is descriptive metadata, not verification of GPS or device integrity.
 
-Migration `b8f2c4d6a1e3` adds the downstream booking reconciliation columns (`booking_provider`, `booking_state`, `provider_booking_id`, `booking_error_code`, `booking_submitted_at`, `booking_reconcile_attempts`, `booking_last_reconciled_at`), the price and route source versions on quotes and resources, the `api_version` and `body_bytes` columns on `events`, the guest notification status columns, the webhook endpoint/secret/delivery/attempt tables, the provider call outcome table, and the retention audit table. It also **removes the leftover `deliveries.scenario` column**: the earlier migration `b4f20d6a9c11` dropped that column from `delivery_quotes` but not from `deliveries`, leaving deployed databases with a column the runtime contract says does not exist. No migration connects a provider.
+Migration `b8f2c4d6a1e3` adds the fare provenance columns on quotes and resources, the `api_version` and `body_bytes` columns on `events`, the guest notification status columns, the webhook endpoint/secret/delivery/attempt tables, the dispatch call outcome table, and the retention audit table. It also **removes the leftover `deliveries.scenario` column**: the earlier migration `b4f20d6a9c11` dropped that column from `delivery_quotes` but not from `deliveries`, leaving deployed databases with a column the runtime contract says does not exist.
 
-`products.capabilities.pricebook` is operator configuration with integer minor-unit `minimum_minor`/`maximum_minor` and source `operator_configured` or `test_fixture`. Demo products use `test_fixture` prices. `products` returns `availability: unconfigured` until a downstream catalogue is connected.
+Migration `d5a8c1e3f7b9` renames the `booking_*` columns on `rides` to `dispatch_*` and the `provider_call_outcomes` table to `dispatch_call_outcomes`, so that nothing in the schema implies an outside system owns the ride.
+
+`products.capabilities.fare_table` is operator configuration with an integer minor-unit `recommended_minor` and a source of `local_fare_table` or `test_fixture`. Demo products use `test_fixture` fares. `products` reports `availability: available` and `availability_source: local_simulation`, because that is what is true.
 
 `ride_driver_status_updates` stores retry UUID, ride, assignment, credential, target state and server occurrence timestamp; uniqueness on `(device_credential_id, update_id)` makes status retries safe. `request_observations` stores environment, coarse source (`application`, `driver_device`, `public`, `unknown`), Flask route endpoint, method, status, latency in milliseconds and occurrence timestamp. Metrics derive from these PostgreSQL rows, current pending outbox rows, accepted device-reported location observations, ride transitions, provider call outcomes, ride booking reconciliation state, and webhook delivery status. Counts and averages filtered to the configured rolling window are gauges, not monotonic counters; request errors count HTTP status `400+`. Driver assignment transition counts describe persisted assignments, not dispatch outcomes. Redis remains limited to rate-limit counters.
 
-`provider_call_outcomes` records one row per downstream call — provider, operation, resource, environment, idempotency key, attempt, status, safe error code, and the downstream booking identifier when one is known. It is the evidence used to reconcile a booking and to measure downstream failure rates.
+`dispatch_call_outcomes` records one row per simulated dispatch - adapter, operation, resource, environment, idempotency key, attempt, status, safe error code, and the order identifier when one is known. It is the evidence used to trace a ride's dispatch and to measure dispatch failures.
 
 The wider target design's courier lifecycle assignment/location is not currently implemented. PostgreSQL remains authoritative for all implemented application state and history.

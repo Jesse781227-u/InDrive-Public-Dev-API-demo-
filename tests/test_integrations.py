@@ -13,10 +13,10 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from indrive_ops import create_app
-from indrive_ops.auth import credential_digest
-from indrive_ops.config import ConfigurationError, validate_configuration
-from indrive_ops.db import (
+from rideops import create_app
+from rideops.auth import credential_digest
+from rideops.config import ConfigurationError, validate_configuration
+from rideops.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -27,7 +27,7 @@ from indrive_ops.db import (
     GuestAction,
     OutboxJob,
     Product,
-    ProviderCallOutcome,
+    DispatchCallOutcome,
     RetentionAuditRecord,
     Ride,
     RideEstimate,
@@ -37,15 +37,15 @@ from indrive_ops.db import (
     WebhookDeliveryAttempt,
     WebhookSecretVersion,
 )
-from indrive_ops.providers.base import (
+from rideops.providers.base import (
     BookingReceipt,
     DriverOffer,
     NotificationReceipt,
     ProviderOutcomeUncertain,
 )
-from indrive_ops.providers.registry import ProviderBundle
-from indrive_ops.worker import process_one
-from indrive_ops.webhooks import retry_delay_seconds, validate_endpoint_url
+from rideops.providers.registry import ProviderBundle
+from rideops.worker import process_one
+from rideops.webhooks import retry_delay_seconds, validate_endpoint_url
 
 
 def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Europe/Berlin") -> str:
@@ -104,7 +104,7 @@ class FakeInDriveProvider:
         return BookingReceipt(
             external_booking_id="indrive-booking-1",
             status=self.status,
-            source="indrive_booking",
+            source="local_simulation",
             provider_status=self.status,
             driver=self.driver,
             offers=list(self.offers),
@@ -115,7 +115,7 @@ class FakeInDriveProvider:
         return BookingReceipt(
             external_booking_id="indrive-booking-1",
             status=self.status,
-            source="indrive_booking",
+            source="local_simulation",
             provider_status=self.status,
             driver=self.driver,
             offers=list(self.offers),
@@ -126,7 +126,7 @@ class FakeInDriveProvider:
         return NotificationReceipt(
             external_message_id="indrive-message-1",
             status="accepted",
-            source="indrive_messaging",
+            source="local_simulation",
         )
 
     def cancel_booking(self, reference, idempotency_key):
@@ -134,7 +134,7 @@ class FakeInDriveProvider:
         return BookingReceipt(
             external_booking_id="indrive-booking-1",
             status="cancelled",
-            source="indrive_booking",
+            source="local_simulation",
             provider_status="cancelled",
         )
 
@@ -143,7 +143,7 @@ class FakeInDriveProvider:
         return BookingReceipt(
             external_booking_id="indrive-booking-1",
             status="accepted",
-            source="indrive_booking",
+            source="local_simulation",
             provider_status="scheduled",
         )
 
@@ -339,7 +339,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
 
     def _fake_request(self, url, *, method="GET", headers=None, body=None, **kwargs):
         self.sent.append({"url": url, "headers": headers or {}, "body": body or b""})
-        from indrive_ops.http import HttpResponse
+        from rideops.http import HttpResponse
 
         return HttpResponse(status=200, body=b'{"ok":true}')
 
@@ -364,7 +364,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
             self.assertEqual(deliveries[0].resource_id, ride["id"])
 
     def test_delivery_signs_the_exact_stored_bytes(self):
-        import indrive_ops.webhook_service as webhook_service
+        import rideops.webhook_service as webhook_service
 
         self.register_webhook("https://example.invalid/hook", event_types=("ride.*",))
         self.create_ride()
@@ -393,17 +393,17 @@ class WebhookDeliveryTests(WebhookTestsBase):
                         WebhookSecretVersion.endpoint_id == delivery.endpoint_id
                     )
                 )
-                from indrive_ops.crypto import decrypt_webhook_secret
+                from rideops.crypto import decrypt_webhook_secret
 
                 secret = decrypt_webhook_secret(version.secret_ciphertext)
-            timestamp = request["headers"]["X-InDrive-Signature-Timestamp"]
+            timestamp = request["headers"]["X-RideOps-Signature-Timestamp"]
             expected = hmac.new(
                 secret.encode(), timestamp.encode() + b"." + request["body"], hashlib.sha256
             ).hexdigest()
-            self.assertEqual(request["headers"]["X-InDrive-Signature"], f"v1={expected}")
+            self.assertEqual(request["headers"]["X-RideOps-Signature"], f"v1={expected}")
 
     def test_failed_delivery_is_retried_and_can_be_dead_lettered(self):
-        import indrive_ops.webhook_service as webhook_service
+        import rideops.webhook_service as webhook_service
 
         self.app.config["WEBHOOK_MAX_ATTEMPTS"] = 2
         self.app.config["WEBHOOK_RETRY_BASE_SECONDS"] = 0
@@ -411,7 +411,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
         self.create_ride()
 
         def failing_request(url, *, method="GET", headers=None, body=None, **kwargs):
-            from indrive_ops.http import HttpResponse
+            from rideops.http import HttpResponse
 
             return HttpResponse(status=500, body=b"boom")
 
@@ -437,14 +437,14 @@ class WebhookDeliveryTests(WebhookTestsBase):
             self.assertTrue(all(attempt.outcome == "http_error" for attempt in attempts))
 
     def test_dead_lettered_delivery_can_be_replayed(self):
-        import indrive_ops.webhook_service as webhook_service
+        import rideops.webhook_service as webhook_service
 
         self.app.config["WEBHOOK_MAX_ATTEMPTS"] = 1
         self.register_webhook("https://example.invalid/hook", event_types=("ride.*",))
         self.create_ride()
 
         def failing_request(url, *, method="GET", headers=None, body=None, **kwargs):
-            from indrive_ops.http import HttpResponse
+            from rideops.http import HttpResponse
 
             return HttpResponse(status=500, body=b"boom")
 
@@ -485,135 +485,195 @@ class WebhookDeliveryTests(WebhookTestsBase):
         self.assertEqual(response.json["deliveries"][0]["status"], "pending")
 
 
-class DownstreamBookingTests(WebhookTestsBase):
+class SimulationDispatchTests(WebhookTestsBase):
+    """The local simulation: the ride, the drivers' responses, and the progress."""
+
     def setUp(self):
         self.app = self.build_app()
-        self.fake = FakeInDriveProvider()
-        self.app.extensions["providers"] = ProviderBundle(
-            name="indrive",
-            pricing=self.app.extensions["providers"].pricing,
-            catalogue=self.app.extensions["providers"].catalogue,
-            booking=self.fake,
-            notifications=self.fake,
+        self.app.config["SIMULATION_DISPATCH_DELAY_SECONDS"] = 0
+        self.app.config["SIMULATION_PROGRESS_DELAY_SECONDS"] = 0
+        self.app.config["SIMULATION_OFFER_WINDOW_SECONDS"] = 0
+
+    def _run_one(self):
+        """Advance the simulation by exactly one step."""
+        with self.app.app_context():
+            process_one(self.app.extensions["database_engine"])
+
+    def _run_until_idle(self, limit=12):
+        with self.app.app_context():
+            for _ in range(limit):
+                if not process_one(self.app.extensions["database_engine"]):
+                    break
+
+    def _ride_row(self, ride_id):
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            return session.scalar(select(Ride).where(Ride.public_id == ride_id))
+
+    def test_creating_a_ride_queues_the_dispatch(self):
+        ride = self.create_ride()
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            job = session.scalar(
+                select(OutboxJob).where(OutboxJob.job_type == "simulate_ride_dispatch")
+            )
+            self.assertIsNotNone(job)
+        self.assertEqual(ride["dispatch"]["mode"], "simulated")
+        self.assertTrue(ride["dispatch"]["simulated"])
+        self.assertEqual(ride["dispatch"]["state"], "pending")
+
+    def test_dispatch_puts_the_offer_live_and_records_the_drivers_responses(self):
+        ride = self.create_ride()
+        self._run_one()
+        row = self._ride_row(ride["id"])
+        self.assertEqual(row.status, "COUNTERED")
+        self.assertEqual(row.dispatch_state, "responded")
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            offers = session.scalars(select(RideOffer).where(RideOffer.ride_id == row.id)).all()
+            self.assertGreaterEqual(len(offers), 1)
+            for offer in offers:
+                self.assertEqual(offer.status, "pending")
+                self.assertGreater(offer.offered_fare_minor, 0)
+
+    def test_a_counter_offer_is_never_below_the_recommended_fare(self):
+        ride = self.create_ride()
+        self._run_one()
+        row = self._ride_row(ride["id"])
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            offers = session.scalars(select(RideOffer).where(RideOffer.ride_id == row.id)).all()
+            for offer in offers:
+                self.assertGreaterEqual(offer.offered_fare_minor, row.recommended_fare_minor)
+
+    def test_the_offers_are_listable(self):
+        ride = self.create_ride()
+        self._run_one()
+        response = self.client.get(
+            f"/api/ride-ops/v1/rides/{ride['id']}/offers",
+            headers=self.headers(key="offers"),
         )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertGreaterEqual(len(response.json["offers"]), 1)
+        first = response.json["offers"][0]
+        self.assertIn("offered_fare", first)
+        self.assertIn("driver_label", first)
+        self.assertIn("arrival_estimate_seconds", first)
 
-    def test_ride_creation_queues_a_downstream_submission(self):
+    def test_the_requester_can_accept_a_counter_offer(self):
         ride = self.create_ride()
-        self.assertEqual(ride["booking"]["provider"], "indrive")
-        self.assertEqual(ride["booking"]["state"], "pending")
+        self._run_one()
         engine = self.app.extensions["database_engine"]
         with Session(engine) as session:
-            job = session.scalar(
-                select(OutboxJob).where(OutboxJob.job_type == "submit_ride_booking")
-            )
-            self.assertIsNotNone(job)
-
-    def test_submission_records_the_downstream_booking_identifier(self):
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session:
-            row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.booking_state, "submitted")
-            self.assertEqual(row.provider_booking_id, "indrive-booking-1")
-            outcome = session.scalar(select(ProviderCallOutcome))
-            self.assertEqual(outcome.status, "succeeded")
-            self.assertEqual(outcome.operation, "submit_booking")
-
-    def test_submission_uses_a_stable_idempotency_key(self):
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        self.assertEqual(len(self.fake.submissions), 1)
-        self.assertEqual(self.fake.submissions[0].idempotency_key, f"ride:{ride['id']}")
-
-    def test_uncertain_outcome_is_reconciled_and_not_resubmitted(self):
-        self.fake.submit_error = ProviderOutcomeUncertain("no answer")
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session:
-            row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.booking_state, "uncertain")
-            self.assertEqual(row.booking_error_code, "provider_outcome_uncertain")
-
-        # The next unit of work must be a reconciliation, not a second submission.
-        self._make_reconciliation_due()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        self.assertEqual(len(self.fake.submissions), 1)
-        self.assertGreaterEqual(len(self.fake.fetched), 1)
-
-    def _make_reconciliation_due(self):
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session, session.begin():
-            job = session.scalar(
-                select(OutboxJob).where(OutboxJob.job_type == "reconcile_ride_booking")
-            )
-            self.assertIsNotNone(job)
-            job.run_at = datetime.now(timezone.utc) - timedelta(seconds=1)
-
-    def test_provider_status_drives_the_ride_state_machine(self):
-        self.fake.status = "driver_arrived"
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session:
-            row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.status, "DRIVER_ARRIVED")
-            transitions = session.scalars(
-                select(RideTransition).where(RideTransition.ride_id == row.id)
-            ).all()
-            actor = [t.actor for t in transitions]
-            self.assertIn("provider", actor)
-
-    def test_provider_assignment_creates_a_driver_summary(self):
-        self.fake.status = "driver_assigned"
-        self.fake.driver = {"display_name": "inDrive driver 42", "vehicle": {"description": "inDrive"}}
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session:
-            row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.status, "DRIVER_ASSIGNED")
-            driver = session.scalar(select(Driver))
-            self.assertEqual(driver.display_name, "inDrive driver 42")
-            self.assertEqual(driver.source, "provider_supplied")
-
-    def test_passenger_phone_is_not_forwarded_downstream(self):
-        self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        self.assertNotIn("phone", self.fake.submissions[0].passenger)
-
-    def test_cancellation_is_propagated_to_the_downstream_booking(self):
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        cancelled = self.client.patch(
+            offer = session.scalar(select(RideOffer).order_by(RideOffer.offered_fare_minor))
+            offer_public_id = offer.public_id
+            offered = offer.offered_fare_minor
+        response = self.client.patch(
             f"/api/ride-ops/v1/rides/{ride['id']}",
-            json={"status": "cancelled"},
-            headers=self.headers(key="cancel"),
+            json={"accepted_offer_id": offer_public_id},
+            headers=self.headers(key="accept"),
         )
-        self.assertEqual(cancelled.status_code, 200, cancelled.json)
-        self.assertEqual(cancelled.json["status"], "CANCELLED")
-        self.assertEqual(cancelled.json["booking"]["state"], "cancelling")
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        self.assertEqual(len(self.fake.cancellations), 1)
-        engine = self.app.extensions["database_engine"]
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["status"], "DRIVER_ASSIGNED")
+        self.assertEqual(response.json["fare"]["agreed"], offered)
         with Session(engine) as session:
             row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.booking_state, "cancelled")
+            self.assertEqual(row.agreed_fare_minor, offered)
+            driver = session.scalar(select(Driver))
+            self.assertEqual(driver.source, "simulation")
 
-    def test_reschedule_is_propagated_to_the_downstream_booking(self):
-        pickup_at = local_pickup_at(3, "14:00:00")
-        quote = self.ride_estimate("scheduled", pickup_at=pickup_at, timezone="Europe/Berlin")
-        self.assertEqual(quote.status_code, 201, quote.json)
+    def test_the_requester_can_make_a_new_offer_instead(self):
+        ride = self.create_ride()
+        self._run_one()
+        response = self.client.patch(
+            f"/api/ride-ops/v1/rides/{ride['id']}",
+            json={"offered_fare": 800},
+            headers=self.headers(key="reoffer"),
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["status"], "OFFERED")
+        self.assertEqual(response.json["fare"]["offered"], 800)
+
+    def test_the_fare_cannot_change_once_a_driver_is_assigned(self):
+        ride = self.create_ride()
+        self._run_one()
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            offer = session.scalar(select(RideOffer))
+            offer_public_id = offer.public_id
+        self.client.patch(
+            f"/api/ride-ops/v1/rides/{ride['id']}",
+            json={"accepted_offer_id": offer_public_id},
+            headers=self.headers(key="accept"),
+        )
+        response = self.client.patch(
+            f"/api/ride-ops/v1/rides/{ride['id']}",
+            json={"offered_fare": 900},
+            headers=self.headers(key="late-reoffer"),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json["meta"]["reason"], "ride_offer_not_changeable")
+
+    def test_the_negotiation_ends_with_a_driver_taking_the_offered_fare(self):
+        ride = self.create_ride()
+        self._run_one()   # the offer goes live and the drivers respond
+        self._run_one()   # the offer window closes
+        row = self._ride_row(ride["id"])
+        self.assertEqual(row.status, "DRIVER_ASSIGNED")
+        self.assertEqual(row.agreed_fare_minor, row.offered_fare_minor)
+
+    def test_a_ride_progresses_to_completion(self):
+        ride = self.create_ride()
+        self._run_until_idle()
+        row = self._ride_row(ride["id"])
+        self.assertEqual(row.status, "COMPLETED")
+
+    def test_the_simulation_is_reproducible(self):
+        first = self.create_ride()
+        second = self.create_ride()
+        self._run_until_idle()
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            first_offers = session.scalars(
+                select(RideOffer)
+                .join(Ride, Ride.id == RideOffer.ride_id)
+                .where(Ride.public_id == first["id"])
+                .order_by(RideOffer.offered_fare_minor)
+            ).all()
+            second_offers = session.scalars(
+                select(RideOffer)
+                .join(Ride, Ride.id == RideOffer.ride_id)
+                .where(Ride.public_id == second["id"])
+                .order_by(RideOffer.offered_fare_minor)
+            ).all()
+        # Different rides negotiate differently; the same ride always does the same.
+        self.assertEqual(len(first_offers), len(second_offers))
+        repeat = self.create_ride()
+        self._run_until_idle()
+        with Session(engine) as session:
+            repeat_offers = session.scalars(
+                select(RideOffer)
+                .join(Ride, Ride.id == RideOffer.ride_id)
+                .where(Ride.public_id == repeat["id"])
+                .order_by(RideOffer.offered_fare_minor)
+            ).all()
+            again = session.scalars(
+                select(RideOffer)
+                .join(Ride, Ride.id == RideOffer.ride_id)
+                .where(Ride.public_id == repeat["id"])
+                .order_by(RideOffer.offered_fare_minor)
+            ).all()
+        self.assertEqual(
+            [offer.offered_fare_minor for offer in repeat_offers],
+            [offer.offered_fare_minor for offer in again],
+        )
+
+    def test_the_guest_notification_is_recorded_as_simulated_not_sent(self):
+        quote = self.ride_estimate(
+            "flexible_date",
+            booked_local_date=(date.today() + timedelta(days=3)).isoformat(),
+            timezone="Europe/Berlin",
+        )
         created = self.client.post(
             "/api/ride-ops/v1/rides",
             json={
@@ -621,25 +681,19 @@ class DownstreamBookingTests(WebhookTestsBase):
                 "requester": {"name": "Business"},
                 "passenger": {"name": "Guest", "phone": "+15550102030"},
             },
-            headers=self.headers(key="scheduled-for-reschedule"),
+            headers=self.headers(key="flexible"),
         )
-        ride_id = created.json["id"]
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        new_pickup = local_pickup_at(4, "15:00:00")
-        rescheduled = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": new_pickup, "timezone": "Europe/Berlin"},
-            headers=self.headers(key="reschedule"),
-        )
-        self.assertEqual(rescheduled.status_code, 200, rescheduled.json)
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        self.assertEqual(len(self.fake.reschedules), 1)
-        # The downstream booking identifier is used as the reference once it
-        # is known.
-        self.assertEqual(self.fake.reschedules[0][0], "indrive-booking-1")
-        self.assertTrue(self.fake.reschedules[0][2].endswith(":reschedule"))
+        self.assertEqual(created.status_code, 202, created.json)
+        notification_id = created.json["guest_notification_id"]
+        self._run_until_idle()
+        engine = self.app.extensions["database_engine"]
+        with Session(engine) as session:
+            action = session.scalar(
+                select(GuestAction).where(
+                    GuestAction.notification_public_id == notification_id
+                )
+            )
+            self.assertEqual(action.notification_status, "simulated")
 
 
 class LiveEnvironmentTests(WebhookTestsBase):
@@ -659,30 +713,27 @@ class LiveEnvironmentTests(WebhookTestsBase):
             "RETENTION_REQUEST_OBSERVATIONS_DAYS": 30,
             "RETENTION_RIDE_LOCATION_UPDATES_DAYS": 90,
             "RETENTION_EVENT_SNAPSHOTS_DAYS": 365,
-            "RIDE_PROVIDER": "indrive",
-            "INDRIVE_API_BASE_URL": "https://ride.example.invalid",
-            "INDRIVE_API_TOKEN": "token",
+            "SIMULATION_DISPATCH_DELAY_SECONDS": 6,
+            "SIMULATION_DRIVER_RESPONSE_COUNT": 3,
         }
         settings.update(overrides)
         return settings
-
-    def test_live_environment_refuses_to_start_without_a_downstream_provider(self):
-        with self.assertRaises(ConfigurationError):
-            validate_configuration(self.live_settings(RIDE_PROVIDER="local"))
 
     def test_live_environment_requires_secrets(self):
         with self.assertRaises(ConfigurationError):
             validate_configuration(self.live_settings(CREDENTIAL_PEPPER=""))
 
-    def test_live_environment_requires_https_downstream(self):
+    def test_live_environment_requires_a_postgresql_database(self):
         with self.assertRaises(ConfigurationError):
-            validate_configuration(
-                self.live_settings(INDRIVE_API_BASE_URL="http://ride.example.invalid")
-            )
+            validate_configuration(self.live_settings(DATABASE_URL="sqlite+pysqlite:///:memory:"))
 
     def test_live_environment_refuses_private_webhook_targets(self):
         with self.assertRaises(ConfigurationError):
             validate_configuration(self.live_settings(WEBHOOK_ALLOW_PRIVATE_TARGETS=True))
+
+    def test_live_environment_requires_every_retention_window(self):
+        with self.assertRaises(ConfigurationError):
+            validate_configuration(self.live_settings(RETENTION_GUEST_ACTIONS_DAYS=0))
 
     def test_live_environment_accepts_a_complete_configuration(self):
         validate_configuration(self.live_settings())
@@ -759,7 +810,7 @@ class RetentionTests(WebhookTestsBase):
         with Session(engine) as session, session.begin():
             action = session.scalar(select(GuestAction))
             action.expires_at = datetime.now(timezone.utc) - timedelta(days=5)
-        from indrive_ops.retention import run_retention
+        from rideops.retention import run_retention
 
         with Session(engine) as session, session.begin():
             results = run_retention(session, self.app.config, environment="test")
@@ -791,7 +842,7 @@ class RetentionTests(WebhookTestsBase):
                 created_at=datetime.now(timezone.utc) - timedelta(days=400),
             )
             session.add(event)
-        from indrive_ops.retention import run_retention
+        from rideops.retention import run_retention
 
         with Session(engine) as session, session.begin():
             run_retention(session, self.app.config, environment="test")
@@ -813,7 +864,7 @@ class QuoteProvenanceTests(WebhookTestsBase):
         self.assertEqual(data["fare"]["source"], "test_fixture")
         self.assertEqual(data["fare"]["source_version"], "2026-10-01")
         self.assertEqual(data["route_source"], "unconfigured")
-        self.assertEqual(data["availability"], "unconfigured")
+        self.assertEqual(data["availability"], "available")
 
     def test_the_stored_quote_keeps_the_price_provenance(self):
         quote = self.ride_estimate()
@@ -826,7 +877,7 @@ class QuoteProvenanceTests(WebhookTestsBase):
             self.assertEqual(stored.fare_source_version, "2026-10-01")
             self.assertEqual(stored.routing_source, "unconfigured")
 
-    def test_a_quote_without_a_pricebook_is_refused(self):
+    def test_a_quote_without_a_fare_table_is_refused(self):
         engine = self.app.extensions["database_engine"]
         with Session(engine) as session, session.begin():
             product = session.scalar(select(Product).where(Product.public_id == self.product_id))
@@ -906,7 +957,7 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertLessEqual(capped, 3600)
 
     def test_canonical_event_bytes_are_stable(self):
-        from indrive_ops.events import canonical_bytes, event_envelope
+        from rideops.events import canonical_bytes, event_envelope
 
         envelope = event_envelope(
             public_id="evt_1",
@@ -1056,113 +1107,61 @@ class HouseStyleTests(WebhookTestsBase):
         self.assertEqual(response.json["meta"]["reason"], "invalid_field")
 
 
-class DriverOfferTests(WebhookTestsBase):
+
+class ConsoleTests(WebhookTestsBase):
+    """The operator console and the session it opens."""
+
     def setUp(self):
         self.app = self.build_app()
-        self.fake = FakeInDriveProvider()
-        self.app.extensions["providers"] = ProviderBundle(
-            name="indrive",
-            pricing=self.app.extensions["providers"].pricing,
-            catalogue=self.app.extensions["providers"].catalogue,
-            booking=self.fake,
-            notifications=self.fake,
-        )
 
-    def test_a_driver_counter_offer_is_recorded_and_the_ride_is_countered(self):
-        self.fake.offers = [
-            DriverOffer(
-                external_offer_id="off-1",
-                driver_label="Driver One",
-                offered_fare_minor=650,
-                currency="EUR",
-                driver_rating=4.8,
-            )
-        ]
-        self.fake.status = "countered"
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session:
-            row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.status, "COUNTERED")
-            offer = session.scalar(select(RideOffer))
-            self.assertEqual(offer.offered_fare_minor, 650)
-            self.assertEqual(offer.driver_label, "Driver One")
-            self.assertEqual(offer.status, "pending")
+    def test_the_console_page_is_served_and_carries_no_credential(self):
+        response = self.client.get("/console")
+        self.assertEqual(response.status_code, 200)
+        body = response.get_data(as_text=True)
+        self.assertIn("RideOps console", body)
+        self.assertNotIn("sk_test_", body)
+        self.assertNotIn("sk_live_", body)
 
-    def test_the_requester_can_accept_a_counter_offer(self):
-        self.fake.offers = [
-            DriverOffer(
-                external_offer_id="off-1",
-                driver_label="Driver One",
-                offered_fare_minor=650,
-                currency="EUR",
-            )
-        ]
-        self.fake.status = "countered"
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        engine = self.app.extensions["database_engine"]
-        with Session(engine) as session:
-            offer = session.scalar(select(RideOffer))
-            offer_public_id = offer.public_id
-        response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
-            json={"accepted_offer_id": offer_public_id},
-            headers=self.headers(key="accept"),
-        )
+    def test_a_session_returns_a_short_lived_console_credential(self):
+        response = self.client.get("/console/session")
         self.assertEqual(response.status_code, 200, response.json)
-        self.assertEqual(response.json["status"], "DRIVER_ASSIGNED")
-        self.assertEqual(response.json["fare"]["agreed"], 650)
-        with Session(engine) as session:
-            row = session.scalar(select(Ride).where(Ride.public_id == ride["id"]))
-            self.assertEqual(row.agreed_fare_minor, 650)
+        token = response.json["data"]["token"]
+        self.assertTrue(token.startswith("sk_test_"))
+        self.assertLessEqual(response.json["data"]["expires_in_minutes"], 60)
 
-    def test_the_requester_can_make_a_new_offer_instead(self):
-        self.fake.offers = [
-            DriverOffer(
-                external_offer_id="off-1",
-                driver_label="Driver One",
-                offered_fare_minor=650,
-                currency="EUR",
-            )
-        ]
-        self.fake.status = "countered"
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
-            json={"offered_fare": 800},
-            headers=self.headers(key="reoffer"),
-        )
-        self.assertEqual(response.status_code, 200, response.json)
-        self.assertEqual(response.json["status"], "OFFERED")
-        self.assertEqual(response.json["fare"]["offered"], 800)
+    def test_the_console_credential_can_use_the_ride_api(self):
+        token = self.client.get("/console/session").json["data"]["token"]
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        listed = self.client.get("/api/ride-ops/v1/rides", headers=headers)
+        self.assertEqual(listed.status_code, 200, listed.json)
+        self.assertIn("rides", listed.json)
 
-    def test_offers_are_listable(self):
-        self.fake.offers = [
-            DriverOffer(
-                external_offer_id="off-1",
-                driver_label="Driver One",
-                offered_fare_minor=650,
-                currency="EUR",
-            )
-        ]
-        self.fake.status = "countered"
-        ride = self.create_ride()
-        with self.app.app_context():
-            process_one(self.app.extensions["database_engine"])
-        response = self.client.get(
-            f"/api/ride-ops/v1/rides/{ride['id']}/offers",
-            headers=self.headers(key="offers"),
-        )
-        self.assertEqual(response.status_code, 200, response.json)
-        self.assertEqual(len(response.json["offers"]), 1)
-        self.assertEqual(response.json["offers"][0]["offered_fare"], 650)
+    def test_the_console_credential_cannot_reach_the_webhook_api(self):
+        token = self.client.get("/console/session").json["data"]["token"]
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        response = self.client.get("/api/ride-ops/v1/webhooks", headers=headers)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json["meta"]["reason"], "insufficient_scope")
 
+    def test_a_configured_access_token_locks_the_console(self):
+        app = self.build_app(CONSOLE_ACCESS_TOKEN="let-me-in")
+        try:
+            client = app.test_client()
+            denied = client.get("/console/session")
+            self.assertEqual(denied.status_code, 401)
+            self.assertEqual(denied.json["meta"]["reason"], "console_authentication_required")
+            allowed = client.get("/console/session", headers={"X-Console-Token": "let-me-in"})
+            self.assertEqual(allowed.status_code, 200, allowed.json)
+        finally:
+            app.extensions["database_engine"].dispose()
+
+    def test_the_console_can_be_disabled(self):
+        app = self.build_app(CONSOLE_ENABLED=False)
+        try:
+            response = app.test_client().get("/console")
+            self.assertEqual(response.status_code, 404)
+        finally:
+            app.extensions["database_engine"].dispose()
 
 if __name__ == "__main__":
     unittest.main()

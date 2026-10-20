@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
-from indrive_ops.errors import ApiError
+from rideops.errors import ApiError
 
 PROVIDER_CONTRACT_VERSION = "0.1-draft"
 
@@ -157,6 +157,7 @@ class BookingRequest:
     product_external_id: str
     booking_mode: str
     offered_fare_minor: int
+    recommended_fare_minor: int
     currency: str
     pickup: dict[str, Any]
     dropoff: dict[str, Any]
@@ -168,6 +169,7 @@ class BookingRequest:
     passenger: dict[str, Any]
     driver_note: str | None = None
     expense_note: str | None = None
+    directives: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -10,15 +10,15 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from indrive_ops.auth import Principal
-from indrive_ops.db import (
+from rideops.auth import Principal
+from rideops.db import (
     Event,
     IdempotencyRecord,
     OutboxJob,
     RideEstimate,
     DeliveryQuote,
 )
-from indrive_ops.errors import ApiError
+from rideops.errors import ApiError
 
 
 def now_utc() -> datetime:
@@ -152,8 +152,8 @@ def emit_event(
     event_type: str,
     data: dict[str, Any],
 ) -> Event:
-    from indrive_ops.db import utcnow
-    from indrive_ops.events import canonical_bytes, event_envelope
+    from rideops.db import utcnow
+    from rideops.events import canonical_bytes, event_envelope
 
     created_at = utcnow()
     public_id = new_public_id("evt")
@@ -188,7 +188,7 @@ def emit_event(
 
 def _fan_out(session: Session, event: Event) -> None:
     """Create webhook delivery intents for the event inside its own transaction."""
-    from indrive_ops.webhook_service import fan_out
+    from rideops.webhook_service import fan_out
 
     fan_out(session, event)
 

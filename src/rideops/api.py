@@ -17,9 +17,9 @@ from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from indrive_ops.auth import Principal, enforce_rate_limit, require_device_scope, require_scope
-from indrive_ops.crypto import decrypt, encrypt, guest_token_digest
-from indrive_ops.db import (
+from rideops.auth import Principal, enforce_rate_limit, require_device_scope, require_scope
+from rideops.crypto import decrypt, encrypt, guest_token_digest
+from rideops.db import (
     Delivery,
     DeliveryQuote,
     DeliveryTransition,
@@ -39,20 +39,20 @@ from indrive_ops.db import (
     WebhookEndpoint,
     utcnow,
 )
-from indrive_ops.delivery_states import (
+from rideops.delivery_states import (
     DeliveryActor,
     DeliveryStatus,
     InvalidDeliveryTransition,
     validate_delivery_transition,
 )
-from indrive_ops.errors import ApiError
-from indrive_ops.providers import (
+from rideops.errors import ApiError
+from rideops.providers import (
     PricingRequest,
     ProviderError,
     service_product_from_row,
 )
-from indrive_ops.providers.local import recommended_fare_from_capabilities
-from indrive_ops.repository import (
+from rideops.providers.simulation import recommended_fare_from_capabilities
+from rideops.repository import (
     claim_idempotency,
     complete_idempotency,
     consume_quote,
@@ -60,7 +60,7 @@ from indrive_ops.repository import (
     new_public_id,
     schedule_job,
 )
-from indrive_ops.ride_states import (
+from rideops.ride_states import (
     InvalidRideTransition,
     RideActor,
     RideMode,
@@ -68,7 +68,7 @@ from indrive_ops.ride_states import (
     initial_ride_status,
     validate_ride_transition,
 )
-from indrive_ops.webhook_service import (
+from rideops.webhook_service import (
     create_endpoint,
     current_secret_version,
     queue_replay,
@@ -127,7 +127,7 @@ def _point(value: Any, field: str) -> dict[str, Any]:
     }
 
 
-def _operator_pricebook(product: Product) -> tuple[int, str]:
+def _recommended_fare(product: Product) -> tuple[int, str]:
     """The recommended minimum bidding fare configured for a product."""
     try:
         return recommended_fare_from_capabilities(product.capabilities, product.environment)
@@ -243,7 +243,7 @@ def _select_local_time(
     selected = candidates[0]
     if utc_offset is not None:
         if not isinstance(utc_offset, str) or not re.fullmatch(r"[+-]\d{2}:\d{2}", utc_offset):
-            raise ApiError(422, "invalid_field", "utc_offset must use Â±HH:MM.", field="utc_offset")
+            raise ApiError(422, "invalid_field", "utc_offset must use ±HH:MM.", field="utc_offset")
         sign = 1 if utc_offset[0] == "+" else -1
         hours, minutes = map(int, utc_offset[1:].split(":"))
         offset = timedelta(minutes=sign * (hours * 60 + minutes))
@@ -304,13 +304,13 @@ def _ride_data(ride: Ride) -> dict[str, Any]:
             "duration_seconds": None,
             "source": ride.routing_source,
         },
-        "booking": {
-            "provider": ride.booking_provider,
-            "state": ride.booking_state,
-            "provider_booking_id": ride.provider_booking_id,
-            "error_code": ride.booking_error_code,
-            "submitted_at": _timestamp(ride.booking_submitted_at),
-            "last_reconciled_at": _timestamp(ride.booking_last_reconciled_at),
+        "dispatch": {
+            "mode": ride.dispatch_mode,
+            "simulated": True,
+            "state": ride.dispatch_state,
+            "order_id": ride.dispatch_order_id,
+            "error_code": ride.dispatch_error_code,
+            "started_at": _timestamp(ride.dispatch_started_at),
         },
         "environment": ride.environment,
         "created_at": _timestamp(ride.created_at),
@@ -567,7 +567,7 @@ def _mutation(view=None, *, requires_downstream: bool = True):
     business mutations are therefore only served when a downstream system owns
     the booking.
 
-    Administrative routes â€” webhook registration, credential management â€” do
+    Administrative routes - webhook registration, credential management - do
     not create business state and pass ``requires_downstream=False``.
     """
 
@@ -735,7 +735,7 @@ def get_event(event_id: str):
         )
         if event is None:
             raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
-        from indrive_ops.events import envelope_for_row
+        from rideops.events import envelope_for_row
 
         return jsonify(_response_body(envelope_for_row(event)))
 
@@ -924,7 +924,7 @@ def create_delivery_quote():
                 constraints = product.capabilities.get("package_constraints", {})
                 if any(dims[key] > int(constraints.get(key, 2000)) for key in dims) or weight > int(constraints.get("weight_grams", 100_000)):
                     raise ApiError(422, "package_out_of_policy", "The package exceeds this synthetic product's configured limits.", field="package")
-                minimum, fare_source = _operator_pricebook(product)
+                minimum, fare_source = _recommended_fare(product)
                 quote = DeliveryQuote(
                     public_id=new_public_id("dqt"),
                     application_id=principal.application_id,
@@ -1038,7 +1038,6 @@ def create_ride():
                         field="offered_fare",
                     )
                 now = utcnow()
-                providers = _providers()
                 status = initial_ride_status(RideMode(quote.booking_mode))
                 policy_window = int(session.get(Product, quote.product_id).capabilities.get("booking_policy", {}).get("flexible_booking_expiry_hours", 24))
                 ride = Ride(
@@ -1069,8 +1068,8 @@ def create_ride():
                     fare_source_version=quote.fare_source_version,
                     routing_source=quote.routing_source,
                     routing_source_version=quote.routing_source_version,
-                    booking_provider=providers.name,
-                    booking_state="pending" if providers.booking_is_external else "local",
+                    dispatch_mode="simulated",
+                    dispatch_state="pending",
                 )
                 session.add(ride)
                 session.flush()
@@ -1083,18 +1082,24 @@ def create_ride():
                     "flexible_date": "ride.flexible_booking_open",
                 }[ride.booking_mode]
                 emit_event(session, principal=principal, resource_type="ride", resource_id=ride.public_id, sequence=sequence, event_type=event_type, data=_ride_event_data(ride))
-                if providers.booking_is_external and ride.booking_mode != "flexible_date":
+                if ride.booking_mode != "flexible_date":
                     # A flexible-date ride has no pickup time yet. It is
-                    # submitted downstream once the guest has chosen one.
+                    # dispatched once the guest has chosen one.
                     schedule_job(
                         session,
                         principal=principal,
-                        job_type="submit_ride_booking",
+                        job_type="simulate_ride_dispatch",
                         payload={
                             "ride_id": ride.public_id,
                             "expected_version": ride.version,
                         },
-                        dedupe_key=f"ride:{ride.public_id}:booking-submit",
+                        dedupe_key=f"ride:{ride.public_id}:dispatch",
+                        run_at=now
+                        + timedelta(
+                            seconds=int(
+                                current_app.config.get("SIMULATION_DISPATCH_DELAY_SECONDS", 6)
+                            )
+                        ),
                     )
                 if ride.booking_mode == "flexible_date":
                     token = secrets.token_urlsafe(36)
@@ -1107,17 +1112,16 @@ def create_ride():
                         token_ciphertext=encrypt(token),
                         expires_at=ride.booking_expires_at,
                         created_by_generation=ride.schedule_generation,
-                        notification_status="queued" if providers.notifications_are_external else "not_sent",
+                        notification_status="pending",
                     )
                     session.add(action)
                     session.flush()
                     notification_id = action.notification_public_id
                     schedule_job(session, principal=principal, job_type="expire_flexible_booking", payload={"ride_id": ride.public_id, "expected_version": ride.version, "expected_generation": ride.schedule_generation}, dedupe_key=f"ride:{ride.public_id}:expire", run_at=ride.booking_expires_at)
-                    if providers.notifications_are_external:
-                        schedule_job(
+                    schedule_job(
                             session,
                             principal=principal,
-                            job_type="deliver_guest_notification",
+                            job_type="simulate_guest_notification",
                             payload={
                                 "ride_id": ride.public_id,
                                 "notification_id": notification_id,
@@ -1128,7 +1132,7 @@ def create_ride():
                 if notification_id is not None:
                     response_data["guest_notification_id"] = notification_id
                     response_data["guest_notification_status"] = (
-                        "queued" if providers.notifications_are_external else "not_sent"
+                        "pending"
                     )
                 response_body = _response_body(response_data)
                 complete_idempotency(record, 202, response_body)
@@ -1661,7 +1665,7 @@ def _apply_ride_cancellation(session: Session, principal, ride, body) -> dict[st
     if providers.booking_is_external:
         # The local record reflects the requester's intent; the owning system
         # is told separately and durably.
-        ride.booking_state = "cancelling"
+        ride.dispatch_state = "cancelling"
         schedule_job(
             session,
             principal=principal,
@@ -1740,7 +1744,7 @@ def _apply_ride_reschedule(session: Session, principal, ride, body) -> dict[str,
             token_ciphertext=encrypt(token),
             expires_at=ride.booking_expires_at,
             created_by_generation=ride.schedule_generation + 1,
-            notification_status="queued" if _providers().notifications_are_external else "not_sent",
+            notification_status="pending",
         )
         session.add(new_action)
         session.flush()
@@ -1750,7 +1754,7 @@ def _apply_ride_reschedule(session: Session, principal, ride, body) -> dict[str,
             schedule_job(
                 session,
                 principal=principal,
-                job_type="deliver_guest_notification",
+                job_type="simulate_guest_notification",
                 payload={
                     "ride_id": ride.public_id,
                     "notification_id": notification_id,
@@ -1852,7 +1856,7 @@ def _apply_ride_reschedule(session: Session, principal, ride, body) -> dict[str,
     if notification_id is not None:
         data["guest_notification_id"] = notification_id
         data["guest_notification_status"] = (
-            "queued" if _providers().notifications_are_external else "not_sent"
+            "pending"
         )
     return _ride_data(ride)
 
@@ -1930,7 +1934,7 @@ def _assign_driver_from_offer(session: Session, ride, offer, now) -> None:
         environment=ride.environment,
         display_name=offer.driver_label[:80],
         vehicle_summary=offer.vehicle_summary or {},
-        source="provider_supplied",
+        source="simulation",
     )
     session.add(driver)
     session.flush()

@@ -16,10 +16,10 @@ from sqlalchemy import case, create_engine, event, func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from indrive_ops.auth import credential_digest
-from indrive_ops.config import Config, validate_configuration
-from indrive_ops.driver_devices import enroll_device_for_ride
-from indrive_ops.db import (
+from rideops.auth import credential_digest
+from rideops.config import Config, validate_configuration
+from rideops.driver_devices import enroll_device_for_ride
+from rideops.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -27,7 +27,7 @@ from indrive_ops.db import (
     Base,
     CredentialScope,
     Product,
-    ProviderCallOutcome,
+    DispatchCallOutcome,
     RequestObservation,
     OutboxJob,
     Ride,
@@ -36,8 +36,9 @@ from indrive_ops.db import (
     WebhookDelivery,
     utcnow,
 )
-from indrive_ops.errors import register_error_handlers
-from indrive_ops.providers import build_providers
+from rideops.errors import register_error_handlers
+from rideops.console import console_credential
+from rideops.providers import build_providers
 from sqlalchemy.orm import Session
 
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -147,8 +148,8 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
             "# TYPE provider_call_total gauge",
             "# HELP provider_call_failures_total Recorded downstream provider calls that did not succeed.",
             "# TYPE provider_call_failures_total gauge",
-            "# HELP ride_booking_state Rides by downstream booking reconciliation state.",
-            "# TYPE ride_booking_state gauge",
+            "# HELP ride_dispatch_state Rides by downstream booking reconciliation state.",
+            "# TYPE ride_dispatch_state gauge",
             "# HELP webhook_deliveries Queued webhook deliveries by status.",
             "# TYPE webhook_deliveries gauge",
             "# HELP webhook_delivery_oldest_pending_age_seconds Age of the oldest pending webhook delivery.",
@@ -227,16 +228,16 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
 
             provider_calls = session.execute(
                 select(
-                    ProviderCallOutcome.provider,
-                    ProviderCallOutcome.operation,
-                    ProviderCallOutcome.status,
+                    DispatchCallOutcome.provider,
+                    DispatchCallOutcome.operation,
+                    DispatchCallOutcome.status,
                     func.count(),
                 )
-                .where(ProviderCallOutcome.created_at >= cutoff)
+                .where(DispatchCallOutcome.created_at >= cutoff)
                 .group_by(
-                    ProviderCallOutcome.provider,
-                    ProviderCallOutcome.operation,
-                    ProviderCallOutcome.status,
+                    DispatchCallOutcome.provider,
+                    DispatchCallOutcome.operation,
+                    DispatchCallOutcome.status,
                 )
             ).all()
             for provider, operation, status, count in provider_calls:
@@ -248,13 +249,13 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
                 if status not in {"succeeded"}:
                     lines.append(f"provider_call_failures_total{{{labels}}} {count}")
 
-            booking_states = session.execute(
-                select(Ride.environment, Ride.booking_state, func.count())
-                .group_by(Ride.environment, Ride.booking_state)
+            dispatch_states = session.execute(
+                select(Ride.environment, Ride.dispatch_state, func.count())
+                .group_by(Ride.environment, Ride.dispatch_state)
             ).all()
-            for environment, booking_state, count in booking_states:
+            for environment, dispatch_state, count in dispatch_states:
                 lines.append(
-                    f'ride_booking_state{{environment="{environment}",state="{booking_state}"}} {count}'
+                    f'ride_dispatch_state{{environment="{environment}",state="{dispatch_state}"}} {count}'
                 )
 
             webhook_counts = session.execute(
@@ -287,6 +288,76 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @app.get("/driver-client")
     def driver_client():
         return send_from_directory(app.static_folder, "driver-client.html")
+
+    @app.get("/console")
+    def console():
+        """The ride operations console.
+
+        The page is a shell: it carries no data and no credential. The
+        browser asks ``/console/session`` for a short-lived, console-scoped
+        API credential.
+        """
+        if not app.config.get("CONSOLE_ENABLED", True):
+            return jsonify(
+                {
+                    "meta": {
+                        "code": 404,
+                        "reason": "console_disabled",
+                        "message": "The console is not enabled for this deployment.",
+                        "title": "Not found",
+                    }
+                }
+            ), 404
+        return send_from_directory(app.static_folder, "console.html")
+
+    @app.get("/console/session")
+    def console_session():
+        """Mint a short-lived credential for the console.
+
+        The console is an operator surface. When ``CONSOLE_ACCESS_TOKEN`` is
+        configured, the caller must present it in the ``X-Console-Token``
+        header - never in a URL, where it would end up in access logs.
+        """
+        if not app.config.get("CONSOLE_ENABLED", True):
+            return jsonify(
+                {
+                    "meta": {
+                        "code": 404,
+                        "reason": "console_disabled",
+                        "message": "The console is not enabled for this deployment.",
+                        "title": "Not found",
+                    }
+                }
+            ), 404
+        expected = app.config.get("CONSOLE_ACCESS_TOKEN", "")
+        if expected:
+            supplied = request.headers.get("X-Console-Token", "")
+            if not hmac.compare_digest(supplied, expected):
+                return jsonify(
+                    {
+                        "meta": {
+                            "code": 401,
+                            "reason": "console_authentication_required",
+                            "message": "A console access token is required.",
+                            "title": "Sign in",
+                        }
+                    }
+                ), 401
+        try:
+            credential = console_credential(engine)
+        except Exception:
+            current_app.logger.exception("Could not mint a console credential")
+            return jsonify(
+                {
+                    "meta": {
+                        "code": 503,
+                        "reason": "console_unavailable",
+                        "message": "The console could not open a session.",
+                        "title": "Unavailable",
+                    }
+                }
+            ), 503
+        return jsonify({"data": {"token": credential, "expires_in_minutes": 30}})
 
     @app.get("/health/ready")
     def readiness():
@@ -468,7 +539,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def worker_once():
         """Process one due lifecycle job."""
-        from indrive_ops.worker import process_one
+        from rideops.worker import process_one
 
         click.echo("processed" if process_one(engine, app.extensions["providers"]) else "idle")
 
@@ -477,7 +548,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def worker_command(poll_interval: float):
         """Run the durable lifecycle worker until interrupted."""
-        from indrive_ops.worker import run_worker
+        from rideops.worker import run_worker
 
         run_worker(
             engine,
@@ -490,7 +561,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def retention_run():
         """Apply the retention and deletion policies and report the result."""
-        from indrive_ops.worker import run_retention_for_all_environments
+        from rideops.worker import run_retention_for_all_environments
 
         results = run_retention_for_all_environments(engine)
         if not results:
@@ -512,7 +583,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
         click.echo(f"external messaging: {providers.notifications_are_external}")
         click.echo(f"delivery surface enabled: {app.config['DELIVERY_SURFACE_ENABLED']}")
 
-    from indrive_ops.api import api
+    from rideops.api import api
 
     app.register_blueprint(api)
     register_error_handlers(app)

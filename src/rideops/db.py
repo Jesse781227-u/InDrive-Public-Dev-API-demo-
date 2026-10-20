@@ -318,19 +318,19 @@ class Ride(Base):
     # booking was accepted locally and still has to be submitted downstream.
     # "uncertain" means the submission may or may not have been committed and
     # must be reconciled before another booking is attempted.
-    booking_provider: Mapped[str] = mapped_column(
+    dispatch_mode: Mapped[str] = mapped_column(
         String(24), nullable=False, default="sandbox", server_default=text("'sandbox'")
     )
-    booking_state: Mapped[str] = mapped_column(
+    dispatch_state: Mapped[str] = mapped_column(
         String(24), nullable=False, default="local", server_default=text("'local'")
     )
-    provider_booking_id: Mapped[str | None] = mapped_column(String(128))
-    booking_error_code: Mapped[str | None] = mapped_column(String(80))
-    booking_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    booking_reconcile_attempts: Mapped[int] = mapped_column(
+    dispatch_order_id: Mapped[str | None] = mapped_column(String(128))
+    dispatch_error_code: Mapped[str | None] = mapped_column(String(80))
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatch_attempts: Mapped[int] = mapped_column(
         Integer, default=0, server_default=text("0"), nullable=False
     )
-    booking_last_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatch_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Driver(Base):
@@ -342,7 +342,10 @@ class Driver(Base):
             ["application_environments.application_id", "application_environments.environment"],
             ondelete="RESTRICT",
         ),
-        CheckConstraint("source IN ('operator_provided', 'provider_supplied', 'test_fixture')", name="ck_driver_source"),
+        CheckConstraint(
+            "source IN ('operator_provided', 'simulation', 'test_fixture')",
+            name="ck_driver_source",
+        ),
         Index("ix_drivers_tenant", "application_id", "environment"),
     )
 
@@ -948,14 +951,14 @@ class RetentionAuditRecord(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
-class ProviderCallOutcome(Base):
+class DispatchCallOutcome(Base):
     """One row per downstream call, for reconciliation and failure metrics."""
 
-    __tablename__ = "provider_call_outcomes"
+    __tablename__ = "dispatch_call_outcomes"
     __table_args__ = (
-        UniqueConstraint("idempotency_key", "attempt", name="uq_provider_call_idempotency"),
-        Index("ix_provider_calls_resource", "resource_id", "created_at"),
-        Index("ix_provider_calls_status", "status", "created_at"),
+        UniqueConstraint("idempotency_key", "attempt", name="uq_dispatch_call_idempotency"),
+        Index("ix_dispatch_calls_resource", "resource_id", "created_at"),
+        Index("ix_dispatch_calls_status", "status", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

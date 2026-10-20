@@ -22,19 +22,19 @@ from flask import current_app
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from indrive_ops.crypto import decrypt_webhook_secret, encrypt_webhook_secret
-from indrive_ops.db import (
+from rideops.crypto import decrypt_webhook_secret, encrypt_webhook_secret
+from rideops.db import (
     Event,
     WebhookDelivery,
     WebhookDeliveryAttempt,
     WebhookEndpoint,
     WebhookSecretVersion,
 )
-from indrive_ops.errors import ApiError
-from indrive_ops.events import canonical_bytes, envelope_for_row
-from indrive_ops.http import TransportError, request
-from indrive_ops.repository import new_public_id
-from indrive_ops.webhooks import (
+from rideops.errors import ApiError
+from rideops.events import canonical_bytes, envelope_for_row
+from rideops.http import TransportError, request
+from rideops.repository import new_public_id
+from rideops.webhooks import (
     generate_signing_secret,
     retry_delay_seconds,
     signature_header,
@@ -311,14 +311,14 @@ def prepare_attempt(session: Session, delivery: WebhookDelivery) -> AttemptPlan 
 
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "indrive-ride-ops-webhook/1",
-        "X-InDrive-Event-Id": event.public_id,
-        "X-InDrive-Event-Type": event.event_type,
-        "X-InDrive-Signature": signature,
-        "X-InDrive-Signature-Timestamp": timestamp,
-        "X-InDrive-Signature-Version": str(version.version),
-        "X-InDrive-Delivery-Id": delivery.public_id,
-        "X-InDrive-Attempt": str(attempt_number),
+        "User-Agent": "rideops-webhook/1",
+        "X-RideOps-Event-Id": event.public_id,
+        "X-RideOps-Event-Type": event.event_type,
+        "X-RideOps-Signature": signature,
+        "X-RideOps-Signature-Timestamp": timestamp,
+        "X-RideOps-Signature-Version": str(version.version),
+        "X-RideOps-Delivery-Id": delivery.public_id,
+        "X-RideOps-Attempt": str(attempt_number),
     }
     return AttemptPlan(
         delivery_id=delivery.id,

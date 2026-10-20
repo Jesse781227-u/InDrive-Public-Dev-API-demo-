@@ -1,7 +1,7 @@
 import unittest
 
-from indrive_ops import create_app
-from indrive_ops.config import Config
+from rideops import create_app
+from rideops.config import Config
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 

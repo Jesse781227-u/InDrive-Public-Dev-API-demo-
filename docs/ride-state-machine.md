@@ -1,14 +1,14 @@
-# inDrive Ride & Delivery Lifecycle
+# Ride & Delivery Lifecycle
 
 This document defines lifecycle transitions, actors, and persistence guarantees for ride and delivery resources.
 
-**Data sources:** the recommended fare comes from the pricing adapter — an operator-configured pricebook locally, or the owning inDrive service once one is connected; route, ETA, and availability come from the same adapter and are `unconfigured` while none is. Location comes only from an authorized device report; browser/OS geolocation may use GPS, Wi-Fi, or other sources, and the API cannot verify the sensor or source. Driver summaries are operator-entered in the development workflow and provider-supplied once a downstream system reports an assignment. Test fixtures are not represented as operational records.
+**Data sources:** the recommended fare comes from the product's configured fare table; route, ETA, and availability are `unconfigured` while no routing source is connected. Location comes only from an authorized device report; browser/OS geolocation may use GPS, Wi-Fi, or other sources, and the API cannot verify the sensor or source. Driver summaries are operator-entered in the development workflow and simulated once the simulation reports an assignment. Test fixtures are not represented as operational records.
 
-**Ownership:** the downstream order system owns the order. The local ride is a projection of it. A status reported by the provider advances the local record; a local operator entry never implies a dispatch.
+**Ownership:** the simulation owns the dispatch. The ride is a record of what the simulation did. A local operator entry never implies a dispatch.
 
-**The fare is negotiated.** inDrive publishes a recommended minimum bidding fare; the requester proposes what to pay; drivers accept, counter, or decline. A counter-offer is a priced response from a distinct driver and is stored as its own record, so the price that was refused is as auditable as the price that was agreed.
+**The fare is negotiated.** The platform publishes a recommended minimum bidding fare; the requester proposes what to pay; drivers accept, counter, or decline. A counter-offer is a priced response from a distinct driver and is stored as its own record, so the price that was refused is as auditable as the price that was agreed.
 
-See [`api-contract.md`](api-contract.md) for endpoint shapes, [`indrive-integration-contract.md`](indrive-integration-contract.md) for the proposed downstream contract, and [`postgresql-schema.md`](postgresql-schema.md) for durable storage.
+See [`api-contract.md`](api-contract.md) for endpoint shapes, [`product-contract.md`](product-contract.md) for the product design, and [`postgresql-schema.md`](postgresql-schema.md) for durable storage.
 
 ## 1. Shared transition guarantees
 
@@ -18,8 +18,8 @@ See [`api-contract.md`](api-contract.md) for endpoint shapes, [`indrive-integrat
 - `sequence` starts at 1 and increments once per committed resource event. Event delivery is at least once. Consumers deduplicate on event ID; ordering is per webhook endpoint and resource, by sequence, not global.
 - Every trigger/job carries an expected state/version or generation. Stale jobs are no-ops. Retry after commit cannot duplicate a transition/event/delivery. A transient worker/Redis failure is retried, not represented as a terminal business failure.
 - Timestamps are server-generated UTC `TIMESTAMPTZ`. A due time does not become a transition timestamp. Every event contains the resulting resource snapshot, prior/current status where applicable, and sequence.
-- The worker claims work in a short transaction, performs any downstream call outside every lock-holding transaction, and records the outcome in a further short transaction. An expired lease is reclaimed, so a worker restart neither loses nor duplicates work.
-- The worker handles flexible-booking scheduling and expiry, downstream booking submission and reconciliation, webhook delivery, and retention. Operator enrollment creates an explicit ride assignment; an authorized device can report its location and apply the next valid ride lifecycle transition. Deliveries remain pending.
+- The worker claims work in a short transaction, does the work outside every lock-holding transaction, and records the outcome in a further short transaction. An expired lease is reclaimed, so a worker restart neither loses nor duplicates work.
+- The worker handles flexible-booking scheduling and expiry, the simulated dispatch, webhook delivery, and retention. Operator enrollment creates an explicit ride assignment; an authorized device can report its location and apply the next valid ride lifecycle transition. Deliveries remain pending.
 
 ### 1.1 Actors
 
@@ -30,7 +30,7 @@ See [`api-contract.md`](api-contract.md) for endpoint shapes, [`indrive-integrat
 | `scheduler` | The durable worker acting on a due time. |
 | `operator` | A local operator command. A development workflow, not a dispatch. |
 | `driver_device` | The ride-bound device credential. |
-| `provider` | The downstream booking system reported the change. |
+| `simulation` | The simulation moved the ride on. |
 | `system` | A classified permanent fault. |
 
 ## 2. Ride states
@@ -69,7 +69,7 @@ All ride event names are shown in the final column. Initial resource creation em
 | `REQUESTED` or eligible `SCHEDULED` | `SEARCHING` | Explicit operator enrollment action, or the owning system reporting a dispatch search | Transition is recorded before assignment. | Set `status_changed_at`; append transition and `ride.searching`. |
 | `FLEXIBLE_BOOKING_OPEN` | `FLEXIBLE_TIME_SELECTED` | Guest capability holder selects time | Valid one-time capability in authorization header; not expired/consumed/revoked; service-local date matches booking date; chosen time is inside configured bookable window and satisfies lead/cutoff rules. Lock ride and token, consume token once, persist UTC pickup instant and local zone/offset. | Set `guest_time_selected_at`, `pickup_at`; emit `ride.flexible_time_selected`; queue `schedule_flexible_ride` with expected version and schedule generation. |
 | `FLEXIBLE_BOOKING_OPEN` | `EXPIRED` | Scheduled expiry worker | Booking deadline reached and no time selection committed; expected generation/state matches. | Set `expired_at`, `terminal_at`; emit `ride.expired`. |
-| `FLEXIBLE_TIME_SELECTED` | `SCHEDULED` | `schedule_flexible_ride` worker | Selection remains valid and job expected version/generation match the ride. | Set `scheduled_at`; emit `ride.scheduled`; queue the downstream booking submission, because the pickup time is now known. |
+| `FLEXIBLE_TIME_SELECTED` | `SCHEDULED` | `schedule_flexible_ride` worker | Selection remains valid and job expected version/generation match the ride. | Set `scheduled_at`; emit `ride.scheduled`; queue the dispatch, because the pickup time is now known. |
 | `SCHEDULED` | `DISPATCH_WINDOW_OPEN` | Scheduler or the owning system | The configured pre-pickup window has opened. | Record transition and `ride.dispatch_window_open`. |
 | `DISPATCH_WINDOW_OPEN` | `SEARCHING` | Explicit operator enrollment action, or the owning system reporting a dispatch search | Scheduled/flexible ride remains eligible. | Record transition; no external dispatch request is made by the local operator. |
 | `SCHEDULED` | `SEARCHING` | Explicit operator enrollment action, or the owning system reporting a dispatch search | Scheduled/flexible ride remains eligible. | Record transition and `ride.searching`. |
@@ -78,7 +78,7 @@ All ride event names are shown in the final column. Initial resource creation em
 | `OFFERED` | `DRIVER_ASSIGNED` | A driver accepts the requester's fare | The agreed fare is recorded. | Append transition and `ride.driver_assigned`; set `agreed_fare_minor`. |
 | `COUNTERED` | `DRIVER_ASSIGNED` | The requester accepts a driver's counter-offer | The offer must still be open. The accepted offer is bound to the ride and the other offers are declined. | Append transition and `ride.driver_assigned`; set `agreed_fare_minor`. |
 | `COUNTERED` | `OFFERED` | The requester makes a new offer instead | The new offer must not be below the recommended minimum; the previous offers are closed. | Append transition and `ride.offer_changed`; the fare is still open. |
-| `SEARCHING` | `DRIVER_ASSIGNED` | The owning system reports an assignment, or the local operator CLI assigns a driver summary and device label | One transaction creates the assignment, and a short-lived ride-bound credential for the operator path. | Append transition and `ride.driver_assigned`. A provider-supplied driver summary is stored with source `provider_supplied`. |
+| `SEARCHING` | `DRIVER_ASSIGNED` | The simulation reports an assignment, or the local operator CLI assigns a driver summary and device label | One transaction creates the assignment, and a short-lived ride-bound credential for the operator path. | Append transition and `ride.driver_assigned`. A simulated driver summary is stored with source `simulation`. |
 | `DRIVER_ASSIGNED` | `DRIVER_ARRIVING` | Assigned device status update, or the owning system | Same assignment and next transition only. | Server timestamp; append transition/event atomically. |
 | `DRIVER_ARRIVING` | `DRIVER_ARRIVED` | Assigned device status update, or the owning system | Same assignment and next transition only. | Server timestamp; append transition/event atomically. |
 | `DRIVER_ARRIVED` | `TRIP_STARTED` | Assigned device status update, or the owning system | Same assignment and next transition only. | Server timestamp; append transition/event atomically. |
@@ -90,26 +90,26 @@ All ride event names are shown in the final column. Initial resource creation em
 | `FLEXIBLE_TIME_SELECTED`, `SCHEDULED`, or `DISPATCH_WINDOW_OPEN` (flexible-date ride only) | `SCHEDULED` | Authorized app reschedules a selected flexible ride | Before the transition to `SEARCHING`; new date/time valid; revoke old guest capability. | Update pickup time and generation; emit `ride.rescheduled`; no dispatch job is enqueued. |
 | Any nonterminal state | `FAILED` | A classified permanent fault, reported by the owning system or the system itself | Transient worker faults are retried and do not become business outcomes. | Set terminal time; emit `ride.failed`. |
 
-No transition leaves terminal states. The fare may only be changed while the offer is open: a ride past `DRIVER_ASSIGNED` cannot be re-offered, which matches inDrive's rule that the fare is fixed once the ride is under way. The flexible-ride reschedule cutoff is the committed transition to `SEARCHING`; fixed-time rides are currently reschedulable while `SCHEDULED`. Dispatch-window opening is not timer-driven. A post-`TRIP_STARTED` cancellation returns `409 ride_not_cancellable`; reschedule after search begins is rejected. `EXPIRED` is implemented for flexible booking.
+No transition leaves terminal states. The fare may only be changed while the offer is open: a ride past `DRIVER_ASSIGNED` cannot be re-offered, which matches the rule that the fare is fixed once the ride is under way. The flexible-ride reschedule cutoff is the committed transition to `SEARCHING`; fixed-time rides are currently reschedulable while `SCHEDULED`. Dispatch-window opening is not timer-driven. A post-`TRIP_STARTED` cancellation returns `409 ride_not_cancellable`; reschedule after search begins is rejected. `EXPIRED` is implemented for flexible booking.
 
-### 2.1.2 Downstream booking reconciliation
+### 2.1.2 The dispatch block
 
-The ride carries a `booking` block that states what is known about the downstream booking:
+The ride carries a `dispatch` block that states what is known about the dispatch:
 
 | Field | Meaning |
 | --- | --- |
-| `provider` | Which adapter owns the booking (`local` or `indrive`). |
+| `mode` | Always `simulated`. |
 | `state` | `local`, `pending`, `submitting`, `submitted`, `uncertain`, `failed`, or `reconciled`. |
-| `provider_booking_id` | The downstream system's identifier for the booking, once known. |
-| `error_code` | A safe failure code, never a raw downstream message. |
+| `order_id` | The simulated order's identifier, once it exists. |
+| `error_code` | A safe failure code, never a raw message. |
 | `submitted_at` / `last_reconciled_at` | Server timestamps. |
 
 The rules:
 
 1. **Submission is durable and idempotent.** The submission is queued as work, not performed inside the request. The idempotency key is derived from the ride's public identifier and never changes.
 2. **A timeout is uncertain, not failed.** An uncertain submission is reconciled by reading the booking back. It is never resubmitted, and it is never assumed to have failed.
-3. **The provider's status advances the ride.** When the owning system reports a state further along the ride's lifecycle, the local record advances through the intermediate states and each transition is recorded. An unrecognised status leaves the local state unchanged rather than being guessed at.
-4. **A flexible-date ride is submitted only once its time is known.** The downstream booking is created when the guest's selected time is committed as `SCHEDULED`, not when the flexible booking is opened.
+3. **The simulation advances the ride.** When the dispatch reaches a state further along the ride's lifecycle, the record advances through the intermediate states and each transition is recorded, so the history shows every state the ride passed through.
+4. **A flexible-date ride is dispatched only once its time is known.** The offer goes live when the guest's selected time is committed as `SCHEDULED`, not when the flexible booking is opened.
 5. **Dispatch is never inferred locally.** A driver appears on a ride only when the owning system reports the assignment, or when an operator explicitly assigns one in the development workflow. The two are distinguished by the driver summary's `source`.
 
 ### 2.1.1 Device-reported ride monitoring
@@ -118,22 +118,22 @@ The lifecycle worker does not create drivers, assignments, or coordinates. A loc
 
 `POST /v1/rides/{ride_id}/location` accepts a device-generated `update_id`, numeric latitude/longitude, accuracy in `(0, 500]` metres by default (configurable with `DRIVER_LOCATION_MAX_ACCURACY_METERS`), and RFC 3339 `observed_at` from the device. This is an observation-acceptance ceiling, not a ride or delivery distance requirement: reports up to 500 m accuracy may be useful for approximate driver visibility. Any future pickup/drop-off confirmation must use a separate, stricter rule and cannot rely on location alone. Updates more than 120 seconds old or 30 seconds in the future are rejected; observations must be strictly newer than the latest accepted observation. In one PostgreSQL transaction the API verifies the credential is active, the ride/assignment binding and eligible state, and inserts an append-only update with both `observed_at` (device time) and `received_at` (server time). An identical retry is safe; a reused update ID with different data conflicts. GET returns only the latest report while it is no more than 120 seconds old and the ride is in `DRIVER_ASSIGNED`, `DRIVER_ARRIVING`, `DRIVER_ARRIVED`, or `TRIP_STARTED`. No report, stale report, missing assignment, ineligible state, or terminal ride returns a conflict; no fallback coordinate is generated.
 
-The browser device client at `/driver-client` requests location permission after explicit user action and submits the device's observation. Fixed test coordinates remain fixtures and are not represented as device reports. The source is recorded as `driver_device_reported`; this does not verify the sensor origin. Remote browser use requires HTTPS. Dispatch, mapping, routing, and geocoding providers are not configured.
+The browser device client at `/driver-client` requests location permission after explicit user action and submits the device's observation. Fixed test coordinates remain fixtures and are not represented as device reports. The source is recorded as `driver_device_reported`; this does not verify the sensor origin. Remote browser use requires HTTPS. Mapping, routing, and geocoding are not configured.
 
 ### 2.2 Flexible guest time selection and notification
 
 Guest booking flow:
 
-1. The app creates a `flexible_date` ride with local date and guest contact. The ride is created with `booking.state = pending`; the downstream booking is created only once the time is known.
+1. The app creates a `flexible_date` ride with local date and guest contact. The ride is created with `dispatch.state = pending`; the offer goes live only once the time is known.
 2. A single-ride, single-action capability is stored encrypted and as a keyed digest for the test control-plane retrieval flow. It expires at the booking deadline and is never included in events or ride IDs.
 3. The guest time-selection invitation is queued through the messaging adapter. While no messaging route is connected, the response marks the notification `not_sent` and the capability is retrieved through the app-scoped test control plane. **No message is claimed to have been sent when none was.**
 4. `POST /v1/guest-bookings/select-time` accepts the token only in a dedicated authorization header and a local date/time/zone body. The transaction locks ride and token, validates date/window/expiry, consumes the token, resolves the instant, transitions to `FLEXIBLE_TIME_SELECTED`, and persists the booking transition once. A duplicate redemption never creates a second selection.
-5. The worker commits the selected time to `SCHEDULED` and submits the booking downstream.
+5. The worker commits the selected time to `SCHEDULED` and puts the offer on the table.
 6. The app-scoped test control plane can retrieve the action capability once using the notification ID; this is not an inbox and does not mark a message sent or delivered. Guest cancellation is not a public unauthenticated API action; the app may cancel under its credentials. Time rules come from product configuration.
 
 ### 2.3 Ride runtime and timing
 
-There are no timer-driven dispatch or ride-progress steps in the local environment. PostgreSQL worker jobs expire flexible-booking capabilities, commit the selected time to `SCHEDULED`, submit and reconcile downstream bookings, deliver webhooks, and apply retention. A ride otherwise remains where its owning system left it. Device status reports timestamp transitions at server receipt time. Product schedule-window validation is configuration-driven.
+There are no timer-driven dispatch or ride-progress steps in the local environment. PostgreSQL worker jobs expire flexible-booking capabilities, commit the selected time to `SCHEDULED`, put the offer on the table, advance the ride, deliver webhooks, and apply retention. A ride otherwise stays where it is. Device status reports timestamp transitions at server receipt time. Product schedule-window validation is configuration-driven.
 
 ## 3. Courier delivery state machine
 
@@ -182,9 +182,9 @@ stateDiagram-v2
     [*] --> SCHEDULED: create fixed-time
     [*] --> FLEXIBLE_BOOKING_OPEN: create flexible-date
 
-    REQUESTED --> SEARCHING: operator enrollment or provider
-    SCHEDULED --> SEARCHING: operator enrollment or provider
-    DISPATCH_WINDOW_OPEN --> SEARCHING: operator enrollment or provider
+    REQUESTED --> SEARCHING: operator enrollment or simulation
+    SCHEDULED --> SEARCHING: operator enrollment or simulation
+    DISPATCH_WINDOW_OPEN --> SEARCHING: operator enrollment or simulation
     FLEXIBLE_BOOKING_OPEN --> FLEXIBLE_TIME_SELECTED: one-use guest capability
     FLEXIBLE_BOOKING_OPEN --> EXPIRED: booking deadline
     FLEXIBLE_TIME_SELECTED --> SCHEDULED: schedule_flexible_ride job
@@ -201,10 +201,10 @@ stateDiagram-v2
     COUNTERED --> DRIVER_ASSIGNED: the requester accepts a counter
     OFFERED --> NO_DRIVERS_AVAILABLE: no driver accepted
     COUNTERED --> NO_DRIVERS_AVAILABLE: no driver accepted
-    SEARCHING --> DRIVER_ASSIGNED: provider assignment or explicit operator assignment
-    DRIVER_ASSIGNED --> DRIVER_ARRIVING: device status or provider
-    DRIVER_ARRIVING --> DRIVER_ARRIVED: device status or provider
-    DRIVER_ARRIVED --> TRIP_STARTED: device status or provider
+    SEARCHING --> DRIVER_ASSIGNED: simulated assignment or explicit operator assignment
+    DRIVER_ASSIGNED --> DRIVER_ARRIVING: device status or simulation
+    DRIVER_ARRIVING --> DRIVER_ARRIVED: device status or simulation
+    DRIVER_ARRIVED --> TRIP_STARTED: device status or simulation
     TRIP_STARTED --> COMPLETED: device status or provider
 
     REQUESTED --> CANCELLED: app cancellation or provider

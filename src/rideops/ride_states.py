@@ -34,8 +34,23 @@ class RideActor(StrEnum):
     LOCAL_WORKER = "local_worker"
     OPERATOR = "operator"
     DRIVER_DEVICE = "driver_device"
-    PROVIDER = "provider"
+    SIMULATION = "simulation"
     SYSTEM = "system"
+
+
+#: The order a ride passes through while it is dispatched, negotiated, and
+#: driven. A ride that is further along can be advanced to a later state
+#: without skipping the states in between, so the history stays complete.
+RIDE_PROGRESS_CHAIN = (
+    RideStatus.SEARCHING,
+    RideStatus.OFFERED,
+    RideStatus.COUNTERED,
+    RideStatus.DRIVER_ASSIGNED,
+    RideStatus.DRIVER_ARRIVING,
+    RideStatus.DRIVER_ARRIVED,
+    RideStatus.TRIP_STARTED,
+    RideStatus.COMPLETED,
+)
 
 
 TERMINAL_RIDE_STATUSES = frozenset(
@@ -119,7 +134,7 @@ _APP_CANCELLABLE = frozenset(
 _TRANSITIONS = {
     (RideStatus.REQUESTED, RideStatus.SEARCHING): (
         RideMode.ON_DEMAND,
-        (RideActor.OPERATOR, RideActor.PROVIDER),
+        (RideActor.OPERATOR, RideActor.SIMULATION),
     ),
     (RideStatus.FLEXIBLE_BOOKING_OPEN, RideStatus.FLEXIBLE_TIME_SELECTED): (
         RideMode.FLEXIBLE_DATE,
@@ -135,33 +150,33 @@ _TRANSITIONS = {
     ),
     (RideStatus.SCHEDULED, RideStatus.DISPATCH_WINDOW_OPEN): (
         None,
-        (RideActor.SCHEDULER, RideActor.PROVIDER),
+        (RideActor.SCHEDULER, RideActor.SIMULATION),
     ),
     (RideStatus.DISPATCH_WINDOW_OPEN, RideStatus.SEARCHING): (
         None,
-        (RideActor.OPERATOR, RideActor.PROVIDER),
+        (RideActor.OPERATOR, RideActor.SIMULATION),
     ),
     (RideStatus.SCHEDULED, RideStatus.SEARCHING): (
         None,
-        (RideActor.OPERATOR, RideActor.PROVIDER),
+        (RideActor.OPERATOR, RideActor.SIMULATION),
     ),
     # The offer is live. Drivers may accept it, counter it, or decline it.
     (RideStatus.SEARCHING, RideStatus.OFFERED): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     (RideStatus.OFFERED, RideStatus.COUNTERED): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     (RideStatus.OFFERED, RideStatus.DRIVER_ASSIGNED): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     # The requester accepted a driver's counter-offer.
     (RideStatus.COUNTERED, RideStatus.DRIVER_ASSIGNED): (
         None,
-        (RideActor.APP, RideActor.PROVIDER),
+        (RideActor.APP, RideActor.SIMULATION),
     ),
     # The requester made a new offer instead of accepting a counter-offer.
     (RideStatus.COUNTERED, RideStatus.OFFERED): (
@@ -170,47 +185,47 @@ _TRANSITIONS = {
     ),
     (RideStatus.SEARCHING, RideStatus.DRIVER_ASSIGNED): (
         None,
-        (RideActor.OPERATOR, RideActor.PROVIDER),
+        (RideActor.OPERATOR, RideActor.SIMULATION),
     ),
     (RideStatus.DRIVER_ASSIGNED, RideStatus.DRIVER_ARRIVING): (
         None,
-        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
+        (RideActor.DRIVER_DEVICE, RideActor.SIMULATION),
     ),
     (RideStatus.DRIVER_ARRIVING, RideStatus.DRIVER_ARRIVED): (
         None,
-        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
+        (RideActor.DRIVER_DEVICE, RideActor.SIMULATION),
     ),
     (RideStatus.DRIVER_ARRIVED, RideStatus.TRIP_STARTED): (
         None,
-        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
+        (RideActor.DRIVER_DEVICE, RideActor.SIMULATION),
     ),
     (RideStatus.TRIP_STARTED, RideStatus.COMPLETED): (
         None,
-        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
+        (RideActor.DRIVER_DEVICE, RideActor.SIMULATION),
     ),
     (RideStatus.OFFERED, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     (RideStatus.COUNTERED, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     (RideStatus.SEARCHING, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.LOCAL_WORKER, RideActor.PROVIDER),
+        (RideActor.LOCAL_WORKER, RideActor.SIMULATION),
     ),
     (RideStatus.REQUESTED, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     (RideStatus.SCHEDULED, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
     (RideStatus.DISPATCH_WINDOW_OPEN, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.PROVIDER,),
+        (RideActor.SIMULATION,),
     ),
 }
 
@@ -243,12 +258,12 @@ def validate_ride_transition(
         raise InvalidRideTransition("Terminal rides cannot transition.")
 
     if target == RideStatus.CANCELLED:
-        if actor not in (RideActor.APP, RideActor.PROVIDER) or current not in _APP_CANCELLABLE:
+        if actor not in (RideActor.APP, RideActor.SIMULATION) or current not in _APP_CANCELLABLE:
             raise InvalidRideTransition("Ride cancellation is not allowed in this state.")
         return
 
     if target == RideStatus.FAILED:
-        if actor not in (RideActor.SYSTEM, RideActor.PROVIDER) or not permanent_failure:
+        if actor not in (RideActor.SYSTEM, RideActor.SIMULATION) or not permanent_failure:
             raise InvalidRideTransition(
                 "Only a classified permanent system fault may fail a ride."
             )

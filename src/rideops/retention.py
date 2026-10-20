@@ -32,7 +32,8 @@ from typing import Any, Mapping
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from indrive_ops.db import (
+from rideops.db import (
+    ApiCredential,
     Event,
     GuestAction,
     IdempotencyRecord,
@@ -152,12 +153,32 @@ def redact_event_snapshots(session: Session, *, environment: str, retention_days
     )
 
 
+def purge_expired_credentials(session: Session, *, environment: str, retention_days: int) -> RetentionResult:
+    cutoff = _cutoff(retention_days)
+    result = session.execute(
+        delete(ApiCredential).where(
+            ApiCredential.environment == environment,
+            ApiCredential.status == "revoked",
+            ApiCredential.expires_at.is_not(None),
+            ApiCredential.expires_at < cutoff,
+        )
+    )
+    return RetentionResult(
+        policy="api_credentials",
+        resource_type="api_credentials",
+        action="purge",
+        retention_days=retention_days,
+        affected_rows=int(result.rowcount or 0),
+    )
+
+
 POLICIES = (
     ("guest_actions", purge_guest_actions),
     ("idempotency_records", purge_idempotency_records),
     ("request_observations", purge_request_observations),
     ("ride_location_updates", purge_location_updates),
     ("event_snapshots", redact_event_snapshots),
+    ("api_credentials", purge_expired_credentials),
 )
 
 

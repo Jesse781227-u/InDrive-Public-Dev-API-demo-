@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from redis.exceptions import RedisError
 
-from indrive_ops.db import (
+from rideops.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -22,7 +22,7 @@ from indrive_ops.db import (
     Ride,
     RideDriverAssignment,
 )
-from indrive_ops.errors import ApiError
+from rideops.errors import ApiError
 
 _KEY_PATTERN = re.compile(r"^sk_(test|live)_([A-Za-z0-9_-]{8,64})\.([A-Za-z0-9_-]{32,128})$")
 _DEVICE_KEY_PATTERN = re.compile(r"^dd_(test|live)_([A-Za-z0-9_-]{8,64})\.([A-Za-z0-9_-]{32,128})$")

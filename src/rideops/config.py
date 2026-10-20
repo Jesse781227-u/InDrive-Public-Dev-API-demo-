@@ -70,19 +70,20 @@ class Config:
     # delivery routes and delivery products out of service for a deployment.
     DELIVERY_SURFACE_ENABLED = env_flag("DELIVERY_SURFACE_ENABLED", True)
 
-    # --- Downstream inDrive service adapters --------------------------------------
-    # "local" keeps the operator-configured fixture behaviour. "indrive" routes
-    # catalogue, pricing, availability and booking through an approved inDrive
-    # service. There is no other mode and no implicit fallback: if "indrive" is
-    # selected but its configuration is incomplete, startup fails closed.
-    RIDE_PROVIDER = os.getenv("RIDE_PROVIDER", "local")
-    INDRIVE_API_BASE_URL = os.getenv("INDRIVE_API_BASE_URL", "")
-    INDRIVE_API_TOKEN = os.getenv("INDRIVE_API_TOKEN", "")
-    INDRIVE_API_TIMEOUT_SECONDS = env_float("INDRIVE_API_TIMEOUT_SECONDS", "5")
-    INDRIVE_API_VERIFY_TLS = env_flag("INDRIVE_API_VERIFY_TLS", True)
-    # Reconciliation polls the owning system for a booking whose submission
-    # outcome was uncertain. It never creates a second booking.
-    BOOKING_RECONCILE_ATTEMPTS = env_int("BOOKING_RECONCILE_ATTEMPTS", 6)
+    # --- The operations console ----------------------------------------------
+    # The console is an operator surface. It mints a short-lived, console-scoped
+    # credential for the browser. Set CONSOLE_ACCESS_TOKEN to require one.
+    CONSOLE_ENABLED = env_flag("CONSOLE_ENABLED", True)
+    CONSOLE_ACCESS_TOKEN = os.getenv("CONSOLE_ACCESS_TOKEN", "")
+
+    # --- The local simulation ------------------------------------------------
+    # Rides, driver responses, and ride progress are produced by a simulation
+    # inside this process. There is no outside ride platform, no dispatch
+    # engine, and no passenger messaging route.
+    SIMULATION_DISPATCH_DELAY_SECONDS = env_int("SIMULATION_DISPATCH_DELAY_SECONDS", 6)
+    SIMULATION_OFFER_WINDOW_SECONDS = env_int("SIMULATION_OFFER_WINDOW_SECONDS", 120)
+    SIMULATION_PROGRESS_DELAY_SECONDS = env_int("SIMULATION_PROGRESS_DELAY_SECONDS", 8)
+    SIMULATION_DRIVER_RESPONSE_COUNT = env_int("SIMULATION_DRIVER_RESPONSE_COUNT", 3)
 
     # --- Webhook delivery ------------------------------------------------------
     WEBHOOK_ENABLED = env_flag("WEBHOOK_ENABLED", True)
@@ -109,6 +110,7 @@ class Config:
     RETENTION_REQUEST_OBSERVATIONS_DAYS = env_int("RETENTION_REQUEST_OBSERVATIONS_DAYS", 30)
     RETENTION_RIDE_LOCATION_UPDATES_DAYS = env_int("RETENTION_RIDE_LOCATION_UPDATES_DAYS", 90)
     RETENTION_EVENT_SNAPSHOTS_DAYS = env_int("RETENTION_EVENT_SNAPSHOTS_DAYS", 365)
+    RETENTION_API_CREDENTIALS_DAYS = env_int("RETENTION_API_CREDENTIALS_DAYS", 30)
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -145,10 +147,10 @@ def validate_configuration(settings: Mapping[str, Any]) -> None:
     """Fail closed when a deployment cannot serve traffic safely.
 
     The live environment is validated strictly: a deployment that is missing a
-    secret, is pointed at an unencrypted downstream, or that has selected a
-    provider it cannot reach is refused at startup instead of degrading into
-    fabricated success at request time. The test environment is a development
-    convenience and is not validated as a deployment.
+    secret, or that is pointed at an unencrypted destination, is refused at
+    startup instead of degrading into fabricated success at request time. The
+    test environment is a development convenience and is not validated as a
+    deployment.
     """
     environment = str(settings.get("ENVIRONMENT", "test"))
     if environment not in {"test", "live"}:
@@ -178,28 +180,14 @@ def validate_configuration(settings: Mapping[str, Any]) -> None:
 
     _require(bool(settings.get("METRICS_TOKEN")), "METRICS_TOKEN must be configured.")
 
-    provider = str(settings.get("RIDE_PROVIDER", "local"))
     _require(
-        provider in {"local", "indrive"},
-        "RIDE_PROVIDER must be 'local' or 'indrive'.",
+        int(settings.get("SIMULATION_DISPATCH_DELAY_SECONDS", 6)) >= 0,
+        "SIMULATION_DISPATCH_DELAY_SECONDS must not be negative.",
     )
-    if provider == "indrive":
-        base_url = str(settings.get("INDRIVE_API_BASE_URL", ""))
-        _require(bool(base_url), "INDRIVE_API_BASE_URL must be configured for RIDE_PROVIDER=indrive.")
-        _require(
-            base_url.startswith("https://"),
-            "INDRIVE_API_BASE_URL must use HTTPS for RIDE_PROVIDER=indrive.",
-        )
-        _require(bool(settings.get("INDRIVE_API_TOKEN")), "INDRIVE_API_TOKEN must be configured for RIDE_PROVIDER=indrive.")
-        _require(
-            float(settings.get("INDRIVE_API_TIMEOUT_SECONDS", 5)) > 0,
-            "INDRIVE_API_TIMEOUT_SECONDS must be greater than zero.",
-        )
-    else:
-        raise ConfigurationError(
-            "The live environment requires RIDE_PROVIDER=indrive. A live deployment without a "
-            "downstream booking system would accept bookings it cannot fulfil."
-        )
+    _require(
+        int(settings.get("SIMULATION_DRIVER_RESPONSE_COUNT", 3)) > 0,
+        "SIMULATION_DRIVER_RESPONSE_COUNT must be greater than zero.",
+    )
 
     if settings.get("WEBHOOK_ENABLED"):
         webhook_key = str(settings.get("WEBHOOK_SECRET_ENCRYPTION_KEY", ""))

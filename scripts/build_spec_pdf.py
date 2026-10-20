@@ -14,16 +14,16 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import BaseDocTemplate, Frame, NextPageTemplate, PageBreak, PageTemplate, Paragraph, Preformatted, Spacer, Table, TableStyle
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_FILE = ROOT / "indrive-ride-operations-api-specification.pdf"
+OUTPUT_FILE = ROOT / "rideops-api-specification.pdf"
 SOURCES = (
     ("API contract", ROOT / "docs" / "api-contract.md"),
     ("Ride and delivery state machines", ROOT / "docs" / "ride-state-machine.md"),
     ("PostgreSQL persistence design", ROOT / "docs" / "postgresql-schema.md"),
-    ("inDrive integration contract (proposal)", ROOT / "docs" / "indrive-integration-contract.md"),
+    ("Product contract", ROOT / "docs" / "product-contract.md"),
 )
 FONT_PATHS = {"regular": Path("C:/Windows/Fonts/arial.ttf"), "bold": Path("C:/Windows/Fonts/arialbd.ttf"), "italic": Path("C:/Windows/Fonts/ariali.ttf"), "bold_italic": Path("C:/Windows/Fonts/arialbi.ttf")}
 INK, SLATE, MINT, PALE_MINT, PAPER, RULE = (colors.HexColor(value) for value in ("#102A43", "#486581", "#14B8A6", "#E6FFFA", "#F7FAFC", "#D9E2EC"))
-MOJIBAKE = {"â€”": "-", "â€“": "-", "â€œ": '"', "â€": '"', "â€˜": "'", "â€™": "'", "â€¦": "...", "Â ": " "}
+MOJIBAKE = {"\u2014": "-", "\u2013": "-", "\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'", "\u2026": "...", "\u00a0": " "}
 
 
 def register_fonts() -> None:
@@ -131,17 +131,17 @@ def cover(canvas, document) -> None:
 
 def footer(canvas, document) -> None:
     canvas.saveState(); width, _ = A4; canvas.setStrokeColor(RULE); canvas.line(48, 32, width - 48, 32)
-    canvas.setFont("Arial-regular", 7.5); canvas.setFillColor(SLATE); canvas.drawString(48, 19, "INDRIVE RIDE OPERATIONS API | API SPECIFICATION | DRAFT - PENDING INDRIVE CONTRACT APPROVAL"); canvas.drawRightString(width - 48, 19, str(document.page)); canvas.restoreState()
+    canvas.setFont("Arial-regular", 7.5); canvas.setFillColor(SLATE); canvas.drawString(48, 19, "RIDEOPS | API SPECIFICATION | STANDALONE BUILD - EVERYTHING SIMULATED"); canvas.drawRightString(width - 48, 19, str(document.page)); canvas.restoreState()
 
 
 def build_pdf() -> None:
     register_fonts(); style_set = styles(); width, height = A4; margin = 48
     frame = Frame(margin, 46, width - margin * 2, height - 92, id="body", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
-    document = BaseDocTemplate(str(OUTPUT_FILE), pagesize=A4, title="inDrive Ride Operations API | Specification", author="inDrive Ride Operations API", leftMargin=margin, rightMargin=margin, topMargin=46, bottomMargin=46)
+    document = BaseDocTemplate(str(OUTPUT_FILE), pagesize=A4, title="RideOps | API Specification", author="RideOps", leftMargin=margin, rightMargin=margin, topMargin=46, bottomMargin=46)
     document.addPageTemplates((PageTemplate(id="cover", frames=[frame], onPage=cover), PageTemplate(id="body", frames=[frame], onPage=footer)))
     cover_style = ParagraphStyle("CoverTitle", fontName="Arial-bold", fontSize=30, leading=36, alignment=TA_CENTER, textColor=colors.white)
     center = ParagraphStyle("Center", fontName="Arial-regular", fontSize=12, leading=18, alignment=TA_CENTER, textColor=colors.HexColor("#D9E2EC"))
-    story = [Spacer(1, 145), Paragraph("inDRIVE", ParagraphStyle("CoverEyebrow", parent=style_set["Eyebrow"], alignment=TA_CENTER, textColor=MINT)), Spacer(1, 14), Paragraph("Ride Operations<br/>API", cover_style), Spacer(1, 20), Paragraph("Ride and delivery operations: contract, lifecycle model, and persistence architecture", center), Spacer(1, 64), Paragraph("VERSION 1.0  |  OCTOBER 2026", ParagraphStyle("Badge", fontName="Arial-bold", fontSize=8, leading=10, alignment=TA_CENTER, textColor=INK, backColor=MINT, borderPadding=8)), NextPageTemplate("body"), PageBreak(), Paragraph("Contents", style_set["H1"]), Paragraph("API contract, lifecycle behavior, persistence architecture, and the proposed inDrive integration contract.", style_set["Body"])]
+    story = [Spacer(1, 145), Paragraph("inDRIVE", ParagraphStyle("CoverEyebrow", parent=style_set["Eyebrow"], alignment=TA_CENTER, textColor=MINT)), Spacer(1, 14), Paragraph("Ride Operations<br/>API", cover_style), Spacer(1, 20), Paragraph("Ride and delivery operations: API contract, lifecycle model, and persistence architecture", center), Spacer(1, 64), Paragraph("VERSION 1.0  |  OCTOBER 2026", ParagraphStyle("Badge", fontName="Arial-bold", fontSize=8, leading=10, alignment=TA_CENTER, textColor=INK, backColor=MINT, borderPadding=8)), NextPageTemplate("body"), PageBreak(), Paragraph("Contents", style_set["H1"]), Paragraph("API contract, lifecycle behavior, persistence architecture, and the product contract.", style_set["Body"])]
     for number, (title, _) in enumerate(SOURCES, 1):
         story.extend((Paragraph(f"{number:02d}", style_set["Eyebrow"]), Paragraph(title, style_set["H2"])))
     for title, source in SOURCES:
