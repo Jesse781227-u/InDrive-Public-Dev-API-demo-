@@ -22,19 +22,19 @@ from flask import current_app
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from bolt_sandbox.crypto import decrypt_webhook_secret, encrypt_webhook_secret
-from bolt_sandbox.db import (
+from indrive_ops.crypto import decrypt_webhook_secret, encrypt_webhook_secret
+from indrive_ops.db import (
     Event,
     WebhookDelivery,
     WebhookDeliveryAttempt,
     WebhookEndpoint,
     WebhookSecretVersion,
 )
-from bolt_sandbox.errors import ApiError
-from bolt_sandbox.events import canonical_bytes, envelope_for_row
-from bolt_sandbox.http import TransportError, request
-from bolt_sandbox.repository import new_public_id
-from bolt_sandbox.webhooks import (
+from indrive_ops.errors import ApiError
+from indrive_ops.events import canonical_bytes, envelope_for_row
+from indrive_ops.http import TransportError, request
+from indrive_ops.repository import new_public_id
+from indrive_ops.webhooks import (
     generate_signing_secret,
     retry_delay_seconds,
     signature_header,
@@ -311,14 +311,14 @@ def prepare_attempt(session: Session, delivery: WebhookDelivery) -> AttemptPlan 
 
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "bolt-ride-ops-webhook/1",
-        "X-Bolt-Event-Id": event.public_id,
-        "X-Bolt-Event-Type": event.event_type,
-        "X-Bolt-Signature": signature,
-        "X-Bolt-Signature-Timestamp": timestamp,
-        "X-Bolt-Signature-Version": str(version.version),
-        "X-Bolt-Delivery-Id": delivery.public_id,
-        "X-Bolt-Attempt": str(attempt_number),
+        "User-Agent": "indrive-ride-ops-webhook/1",
+        "X-InDrive-Event-Id": event.public_id,
+        "X-InDrive-Event-Type": event.event_type,
+        "X-InDrive-Signature": signature,
+        "X-InDrive-Signature-Timestamp": timestamp,
+        "X-InDrive-Signature-Version": str(version.version),
+        "X-InDrive-Delivery-Id": delivery.public_id,
+        "X-InDrive-Attempt": str(attempt_number),
     }
     return AttemptPlan(
         delivery_id=delivery.id,

@@ -7,6 +7,8 @@ class RideStatus(StrEnum):
     FLEXIBLE_TIME_SELECTED = "FLEXIBLE_TIME_SELECTED"
     SCHEDULED = "SCHEDULED"
     DISPATCH_WINDOW_OPEN = "DISPATCH_WINDOW_OPEN"
+    OFFERED = "OFFERED"
+    COUNTERED = "COUNTERED"
     SEARCHING = "SEARCHING"
     DRIVER_ASSIGNED = "DRIVER_ASSIGNED"
     DRIVER_ARRIVING = "DRIVER_ARRIVING"
@@ -29,7 +31,7 @@ class RideActor(StrEnum):
     APP = "app"
     GUEST_CAPABILITY = "guest_capability"
     SCHEDULER = "scheduler"
-    SANDBOX_WORKER = "sandbox_worker"
+    LOCAL_WORKER = "local_worker"
     OPERATOR = "operator"
     DRIVER_DEVICE = "driver_device"
     PROVIDER = "provider"
@@ -50,6 +52,8 @@ _MODE_STATES = {
     RideMode.ON_DEMAND: frozenset(
         {
             RideStatus.REQUESTED,
+            RideStatus.OFFERED,
+            RideStatus.COUNTERED,
             RideStatus.SEARCHING,
             RideStatus.DRIVER_ASSIGNED,
             RideStatus.DRIVER_ARRIVING,
@@ -65,6 +69,8 @@ _MODE_STATES = {
         {
             RideStatus.SCHEDULED,
             RideStatus.DISPATCH_WINDOW_OPEN,
+            RideStatus.OFFERED,
+            RideStatus.COUNTERED,
             RideStatus.SEARCHING,
             RideStatus.DRIVER_ASSIGNED,
             RideStatus.DRIVER_ARRIVING,
@@ -82,6 +88,8 @@ _MODE_STATES = {
             RideStatus.FLEXIBLE_TIME_SELECTED,
             RideStatus.SCHEDULED,
             RideStatus.DISPATCH_WINDOW_OPEN,
+            RideStatus.OFFERED,
+            RideStatus.COUNTERED,
             RideStatus.SEARCHING,
             RideStatus.DRIVER_ASSIGNED,
             RideStatus.DRIVER_ARRIVING,
@@ -99,6 +107,8 @@ _APP_CANCELLABLE = frozenset(
         RideStatus.FLEXIBLE_TIME_SELECTED,
         RideStatus.SCHEDULED,
         RideStatus.DISPATCH_WINDOW_OPEN,
+        RideStatus.OFFERED,
+        RideStatus.COUNTERED,
         RideStatus.SEARCHING,
         RideStatus.DRIVER_ASSIGNED,
         RideStatus.DRIVER_ARRIVING,
@@ -135,6 +145,29 @@ _TRANSITIONS = {
         None,
         (RideActor.OPERATOR, RideActor.PROVIDER),
     ),
+    # The offer is live. Drivers may accept it, counter it, or decline it.
+    (RideStatus.SEARCHING, RideStatus.OFFERED): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
+    (RideStatus.OFFERED, RideStatus.COUNTERED): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
+    (RideStatus.OFFERED, RideStatus.DRIVER_ASSIGNED): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
+    # The requester accepted a driver's counter-offer.
+    (RideStatus.COUNTERED, RideStatus.DRIVER_ASSIGNED): (
+        None,
+        (RideActor.APP, RideActor.PROVIDER),
+    ),
+    # The requester made a new offer instead of accepting a counter-offer.
+    (RideStatus.COUNTERED, RideStatus.OFFERED): (
+        None,
+        (RideActor.APP,),
+    ),
     (RideStatus.SEARCHING, RideStatus.DRIVER_ASSIGNED): (
         None,
         (RideActor.OPERATOR, RideActor.PROVIDER),
@@ -155,9 +188,17 @@ _TRANSITIONS = {
         None,
         (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
     ),
+    (RideStatus.OFFERED, RideStatus.NO_DRIVERS_AVAILABLE): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
+    (RideStatus.COUNTERED, RideStatus.NO_DRIVERS_AVAILABLE): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
     (RideStatus.SEARCHING, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        (RideActor.SANDBOX_WORKER, RideActor.PROVIDER),
+        (RideActor.LOCAL_WORKER, RideActor.PROVIDER),
     ),
     (RideStatus.REQUESTED, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,

@@ -6,16 +6,16 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from bolt_sandbox.auth import Principal, credential_digest
-from bolt_sandbox.db import (
+from indrive_ops.auth import Principal, credential_digest
+from indrive_ops.db import (
     Driver,
     DriverDeviceCredential,
     Ride,
     RideDriverAssignment,
     RideTransition,
 )
-from bolt_sandbox.repository import emit_event
-from bolt_sandbox.ride_states import RideActor, RideMode, RideStatus, validate_ride_transition
+from indrive_ops.repository import emit_event
+from indrive_ops.ride_states import RideActor, RideMode, RideStatus, validate_ride_transition
 
 
 def enroll_device_for_ride(

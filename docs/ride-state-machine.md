@@ -1,12 +1,14 @@
-# Ride & Delivery Lifecycle
+# inDrive Ride & Delivery Lifecycle
 
 This document defines lifecycle transitions, actors, and persistence guarantees for ride and delivery resources.
 
-**Data sources:** prices come from the pricing adapter — an operator-configured pricebook locally, or the owning Bolt service once one is connected; route, ETA, and availability come from the same adapter and are `unconfigured` while none is. Location comes only from an authorized device report; browser/OS geolocation may use GPS, Wi-Fi, or other sources, and the API cannot verify the sensor or source. Driver summaries are operator-entered in the development workflow and provider-supplied once a downstream system reports an assignment. Test fixtures are not represented as operational records.
+**Data sources:** the recommended fare comes from the pricing adapter — an operator-configured pricebook locally, or the owning inDrive service once one is connected; route, ETA, and availability come from the same adapter and are `unconfigured` while none is. Location comes only from an authorized device report; browser/OS geolocation may use GPS, Wi-Fi, or other sources, and the API cannot verify the sensor or source. Driver summaries are operator-entered in the development workflow and provider-supplied once a downstream system reports an assignment. Test fixtures are not represented as operational records.
 
-**Ownership:** the downstream booking system owns the booking. The local ride is a projection of it. A status reported by the provider advances the local record; a local operator entry never implies a dispatch.
+**Ownership:** the downstream order system owns the order. The local ride is a projection of it. A status reported by the provider advances the local record; a local operator entry never implies a dispatch.
 
-See [`api-contract.md`](api-contract.md) for endpoint shapes, [`bolt-integration-contract.md`](bolt-integration-contract.md) for the proposed downstream contract, and [`postgresql-schema.md`](postgresql-schema.md) for durable storage.
+**The fare is negotiated.** inDrive publishes a recommended minimum bidding fare; the requester proposes what to pay; drivers accept, counter, or decline. A counter-offer is a priced response from a distinct driver and is stored as its own record, so the price that was refused is as auditable as the price that was agreed.
+
+See [`api-contract.md`](api-contract.md) for endpoint shapes, [`indrive-integration-contract.md`](indrive-integration-contract.md) for the proposed downstream contract, and [`postgresql-schema.md`](postgresql-schema.md) for durable storage.
 
 ## 1. Shared transition guarantees
 
@@ -37,12 +39,14 @@ The service-specific booking mode is one of `on_demand`, `scheduled`, `flexible_
 
 | State | Meaning | Terminal? |
 |---|---|---|
-| `REQUESTED` | Creation and estimate consumption committed; awaiting dispatch. | No |
+| `REQUESTED` | Creation and estimate consumption committed; the fare offer has not yet gone live. | No |
 | `FLEXIBLE_BOOKING_OPEN` | Guest has a secure opportunity to choose a time on the booked local service date. | No |
 | `FLEXIBLE_TIME_SELECTED` | Guest selected one allowed pickup time; durable scheduling work awaits processing. | No |
 | `SCHEDULED` | Fixed pickup timestamp is committed; dispatch window has not opened. | No |
 | `DISPATCH_WINDOW_OPEN` | Configured pre-pickup window has opened; dispatch search may begin. | No |
-| `SEARCHING` | The booking is with the owning system and no driver has been assigned. | No |
+| `SEARCHING` | The offer has been submitted and the owning system has not yet confirmed it is live. | No |
+| `OFFERED` | The requester's fare offer is live. Drivers may accept it, counter it, or decline it. | No |
+| `COUNTERED` | At least one driver has countered. The requester may accept a counter-offer or make a new offer. | No |
 | `DRIVER_ASSIGNED` | A driver has been bound to this ride — by the owning system, or by an operator in the development workflow. | No |
 | `DRIVER_ARRIVING` | The driver is on the way. | No |
 | `DRIVER_ARRIVED` | The driver has arrived. | No |
@@ -69,6 +73,11 @@ All ride event names are shown in the final column. Initial resource creation em
 | `SCHEDULED` | `DISPATCH_WINDOW_OPEN` | Scheduler or the owning system | The configured pre-pickup window has opened. | Record transition and `ride.dispatch_window_open`. |
 | `DISPATCH_WINDOW_OPEN` | `SEARCHING` | Explicit operator enrollment action, or the owning system reporting a dispatch search | Scheduled/flexible ride remains eligible. | Record transition; no external dispatch request is made by the local operator. |
 | `SCHEDULED` | `SEARCHING` | Explicit operator enrollment action, or the owning system reporting a dispatch search | Scheduled/flexible ride remains eligible. | Record transition and `ride.searching`. |
+| `SEARCHING` | `OFFERED` | The owning system confirms the requester's fare offer is live | The offer is now visible to drivers. | Append transition and `ride.offered`. |
+| `OFFERED` | `COUNTERED` | A driver counters the offer | The counter-offer is stored as a `ride_offers` row; the requester may accept it or re-offer. | Append transition and `ride.countered`; record the offer. |
+| `OFFERED` | `DRIVER_ASSIGNED` | A driver accepts the requester's fare | The agreed fare is recorded. | Append transition and `ride.driver_assigned`; set `agreed_fare_minor`. |
+| `COUNTERED` | `DRIVER_ASSIGNED` | The requester accepts a driver's counter-offer | The offer must still be open. The accepted offer is bound to the ride and the other offers are declined. | Append transition and `ride.driver_assigned`; set `agreed_fare_minor`. |
+| `COUNTERED` | `OFFERED` | The requester makes a new offer instead | The new offer must not be below the recommended minimum; the previous offers are closed. | Append transition and `ride.offer_changed`; the fare is still open. |
 | `SEARCHING` | `DRIVER_ASSIGNED` | The owning system reports an assignment, or the local operator CLI assigns a driver summary and device label | One transaction creates the assignment, and a short-lived ride-bound credential for the operator path. | Append transition and `ride.driver_assigned`. A provider-supplied driver summary is stored with source `provider_supplied`. |
 | `DRIVER_ASSIGNED` | `DRIVER_ARRIVING` | Assigned device status update, or the owning system | Same assignment and next transition only. | Server timestamp; append transition/event atomically. |
 | `DRIVER_ARRIVING` | `DRIVER_ARRIVED` | Assigned device status update, or the owning system | Same assignment and next transition only. | Server timestamp; append transition/event atomically. |
@@ -81,7 +90,7 @@ All ride event names are shown in the final column. Initial resource creation em
 | `FLEXIBLE_TIME_SELECTED`, `SCHEDULED`, or `DISPATCH_WINDOW_OPEN` (flexible-date ride only) | `SCHEDULED` | Authorized app reschedules a selected flexible ride | Before the transition to `SEARCHING`; new date/time valid; revoke old guest capability. | Update pickup time and generation; emit `ride.rescheduled`; no dispatch job is enqueued. |
 | Any nonterminal state | `FAILED` | A classified permanent fault, reported by the owning system or the system itself | Transient worker faults are retried and do not become business outcomes. | Set terminal time; emit `ride.failed`. |
 
-No transition leaves terminal states. The flexible-ride reschedule cutoff is the committed transition to `SEARCHING`; fixed-time rides are currently reschedulable while `SCHEDULED`. Dispatch-window opening is not timer-driven. A post-`TRIP_STARTED` cancellation returns `409 ride_not_cancellable`; reschedule after search begins is rejected. `EXPIRED` is implemented for flexible booking.
+No transition leaves terminal states. The fare may only be changed while the offer is open: a ride past `DRIVER_ASSIGNED` cannot be re-offered, which matches inDrive's rule that the fare is fixed once the ride is under way. The flexible-ride reschedule cutoff is the committed transition to `SEARCHING`; fixed-time rides are currently reschedulable while `SCHEDULED`. Dispatch-window opening is not timer-driven. A post-`TRIP_STARTED` cancellation returns `409 ride_not_cancellable`; reschedule after search begins is rejected. `EXPIRED` is implemented for flexible booking.
 
 ### 2.1.2 Downstream booking reconciliation
 
@@ -89,7 +98,7 @@ The ride carries a `booking` block that states what is known about the downstrea
 
 | Field | Meaning |
 | --- | --- |
-| `provider` | Which adapter owns the booking (`sandbox` or `bolt`). |
+| `provider` | Which adapter owns the booking (`local` or `indrive`). |
 | `state` | `local`, `pending`, `submitting`, `submitted`, `uncertain`, `failed`, or `reconciled`. |
 | `provider_booking_id` | The downstream system's identifier for the booking, once known. |
 | `error_code` | A safe failure code, never a raw downstream message. |
@@ -185,6 +194,13 @@ stateDiagram-v2
     DISPATCH_WINDOW_OPEN --> SCHEDULED: flexible-date app reschedule before search
     SCHEDULED --> DISPATCH_WINDOW_OPEN: dispatch window opens
 
+    SEARCHING --> OFFERED: the offer goes live
+    OFFERED --> COUNTERED: a driver counters
+    COUNTERED --> OFFERED: the requester re-offers
+    OFFERED --> DRIVER_ASSIGNED: a driver accepts the offered fare
+    COUNTERED --> DRIVER_ASSIGNED: the requester accepts a counter
+    OFFERED --> NO_DRIVERS_AVAILABLE: no driver accepted
+    COUNTERED --> NO_DRIVERS_AVAILABLE: no driver accepted
     SEARCHING --> DRIVER_ASSIGNED: provider assignment or explicit operator assignment
     DRIVER_ASSIGNED --> DRIVER_ARRIVING: device status or provider
     DRIVER_ARRIVING --> DRIVER_ARRIVED: device status or provider

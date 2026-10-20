@@ -1,4 +1,4 @@
-"""Bounded HTTP transport used by the downstream Bolt adapters and webhook delivery.
+"""Bounded HTTP transport used by the downstream inDrive adapters and webhook delivery.
 
 The transport is deliberately small and dependency-free. It exists to make three
 guarantees that the request paths depend on:

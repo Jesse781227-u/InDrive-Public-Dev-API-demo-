@@ -3,9 +3,9 @@ requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "bolt-ride-operations-api"
-version = "0.2.0"
-description = "Bolt ride operations API for the Ride Booker guest-ride workflow"
+name = "indrive-ride-operations-api"
+version = "0.3.0"
+description = "Ride and delivery operations API for the inDrive platform, with peer-to-peer fare negotiation"
 requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.1,<4",

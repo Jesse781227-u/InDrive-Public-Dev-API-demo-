@@ -12,10 +12,10 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from bolt_sandbox.auth import Principal
-from bolt_sandbox.db import Ride, RideTransition
-from bolt_sandbox.repository import emit_event
-from bolt_sandbox.ride_states import (
+from indrive_ops.auth import Principal
+from indrive_ops.db import Ride, RideTransition
+from indrive_ops.repository import emit_event
+from indrive_ops.ride_states import (
     InvalidRideTransition,
     RideActor,
     RideMode,
@@ -69,7 +69,7 @@ def transition_ride(
     ride: Ride,
     target: RideStatus,
     event_type: str,
-    actor: RideActor = RideActor.SANDBOX_WORKER,
+    actor: RideActor = RideActor.LOCAL_WORKER,
     *,
     permanent_failure: bool = False,
 ) -> None:

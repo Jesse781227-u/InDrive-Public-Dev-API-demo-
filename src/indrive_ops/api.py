@@ -17,9 +17,9 @@ from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from bolt_sandbox.auth import Principal, enforce_rate_limit, require_device_scope, require_scope
-from bolt_sandbox.crypto import decrypt, encrypt, guest_token_digest
-from bolt_sandbox.db import (
+from indrive_ops.auth import Principal, enforce_rate_limit, require_device_scope, require_scope
+from indrive_ops.crypto import decrypt, encrypt, guest_token_digest
+from indrive_ops.db import (
     Delivery,
     DeliveryQuote,
     DeliveryTransition,
@@ -30,6 +30,7 @@ from bolt_sandbox.db import (
     Product,
     Ride,
     RideDriverStatusUpdate,
+    RideOffer,
     RideDriverAssignment,
     RideEstimate,
     RideLocationUpdate,
@@ -38,20 +39,20 @@ from bolt_sandbox.db import (
     WebhookEndpoint,
     utcnow,
 )
-from bolt_sandbox.delivery_states import (
+from indrive_ops.delivery_states import (
     DeliveryActor,
     DeliveryStatus,
     InvalidDeliveryTransition,
     validate_delivery_transition,
 )
-from bolt_sandbox.errors import ApiError
-from bolt_sandbox.providers import (
+from indrive_ops.errors import ApiError
+from indrive_ops.providers import (
     PricingRequest,
     ProviderError,
     service_product_from_row,
 )
-from bolt_sandbox.providers.sandbox import pricebook_from_capabilities
-from bolt_sandbox.repository import (
+from indrive_ops.providers.local import recommended_fare_from_capabilities
+from indrive_ops.repository import (
     claim_idempotency,
     complete_idempotency,
     consume_quote,
@@ -59,7 +60,7 @@ from bolt_sandbox.repository import (
     new_public_id,
     schedule_job,
 )
-from bolt_sandbox.ride_states import (
+from indrive_ops.ride_states import (
     InvalidRideTransition,
     RideActor,
     RideMode,
@@ -67,14 +68,14 @@ from bolt_sandbox.ride_states import (
     initial_ride_status,
     validate_ride_transition,
 )
-from bolt_sandbox.webhook_service import (
+from indrive_ops.webhook_service import (
     create_endpoint,
     current_secret_version,
     queue_replay,
     rotate_secret,
 )
 
-api = Blueprint("api", __name__, url_prefix="/v1")
+api = Blueprint("api", __name__, url_prefix="/api/ride-ops/v1")
 _PHONE = re.compile(r"^\+[1-9][0-9]{7,14}$")
 _RFC3339_INSTANT = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$"
@@ -126,9 +127,10 @@ def _point(value: Any, field: str) -> dict[str, Any]:
     }
 
 
-def _operator_pricebook(product: Product) -> tuple[int, int, str]:
+def _operator_pricebook(product: Product) -> tuple[int, str]:
+    """The recommended minimum bidding fare configured for a product."""
     try:
-        return pricebook_from_capabilities(product.capabilities, product.environment)
+        return recommended_fare_from_capabilities(product.capabilities, product.environment)
     except ProviderError as error:
         raise error.to_api_error() from error
 
@@ -199,7 +201,7 @@ def _parse_fixed_time(value: Any, timezone_name: Any, product: Product) -> datet
 
 
 def _validate_schedule_window(instant: datetime, product: Product) -> None:
-    policy = product.capabilities.get("synthetic_policy", {})
+    policy = product.capabilities.get("booking_policy", {})
     now = utcnow()
     lead = int(policy.get("min_schedule_lead_minutes", 30))
     horizon = int(policy.get("max_schedule_days", 90))
@@ -210,7 +212,7 @@ def _validate_schedule_window(instant: datetime, product: Product) -> None:
 def _validate_flexible_date(booked_date: date, timezone_name: str, product: Product) -> None:
     zone = _zone(timezone_name, "timezone")
     local_today = utcnow().astimezone(zone).date()
-    horizon = int(product.capabilities.get("synthetic_policy", {}).get("max_schedule_days", 90))
+    horizon = int(product.capabilities.get("booking_policy", {}).get("max_schedule_days", 90))
     if booked_date < local_today or booked_date > local_today + timedelta(days=horizon):
         raise ApiError(422, "schedule_out_of_policy", "The requested date is outside the configured synthetic booking window.", field="booked_local_date")
 
@@ -241,7 +243,7 @@ def _select_local_time(
     selected = candidates[0]
     if utc_offset is not None:
         if not isinstance(utc_offset, str) or not re.fullmatch(r"[+-]\d{2}:\d{2}", utc_offset):
-            raise ApiError(422, "invalid_field", "utc_offset must use ±HH:MM.", field="utc_offset")
+            raise ApiError(422, "invalid_field", "utc_offset must use Â±HH:MM.", field="utc_offset")
         sign = 1 if utc_offset[0] == "+" else -1
         hours, minutes = map(int, utc_offset[1:].split(":"))
         offset = timedelta(minutes=sign * (hours * 60 + minutes))
@@ -278,6 +280,7 @@ def _ride_data(ride: Ride) -> dict[str, Any]:
         "service_type": "ride",
         "booking_mode": ride.booking_mode,
         "status": ride.status,
+        "etag": str(ride.version),
         "requester": ride.requester,
         "passenger": ride.passenger,
         "pickup": ride.pickup,
@@ -289,11 +292,12 @@ def _ride_data(ride: Ride) -> dict[str, Any]:
         "booked_local_date": ride.booked_local_date.isoformat() if ride.booked_local_date else None,
         "timezone": ride.timezone_name,
         "fare": {
-            "minimum": ride.fare_minimum,
-            "maximum": ride.fare_maximum,
+            "recommended": ride.recommended_fare_minor,
+            "offered": ride.offered_fare_minor,
+            "agreed": ride.agreed_fare_minor,
             "currency": ride.currency,
-            "source": ride.pricing_source,
-            "source_version": ride.pricing_source_version,
+            "source": ride.fare_source,
+            "source_version": ride.fare_source_version,
         },
         "route": {
             "distance_meters": None,
@@ -326,10 +330,12 @@ def _delivery_data(delivery: Delivery) -> dict[str, Any]:
         "dropoff": delivery.dropoff,
         "package": delivery.package,
         "fare": {
-            "minimum": delivery.fare_minimum,
-            "maximum": delivery.fare_maximum,
+            "recommended": delivery.recommended_fare_minor,
+            "offered": delivery.offered_fare_minor,
+            "agreed": delivery.agreed_fare_minor,
             "currency": delivery.currency,
-            "source": delivery.pricing_source,
+            "source": delivery.fare_source,
+            "source_version": delivery.fare_source_version,
         },
         "route": {
             "distance_meters": None,
@@ -365,7 +371,58 @@ def _delivery_event_data(delivery: Delivery) -> dict[str, Any]:
 
 
 def _response_body(data: dict[str, Any]) -> dict[str, Any]:
-    return {"data": data}
+    """A single resource is returned at the top level.
+
+    inDrive's guideline shows a resource representation as the body itself,
+    with an ``etag`` carrying the version used for conditional updates.
+    """
+    return data
+
+
+def _collection(
+    resource: str,
+    items: list[dict[str, Any]],
+    next_cursor: str | None = None,
+    previous_cursor: str | None = None,
+) -> dict[str, Any]:
+    """A collection is returned under its resource name with cursors.
+
+    inDrive's guideline prefers cursor-based pagination over offsets and
+    shows the shape as ``{"<resource>": [...], "cursors": {"prev", "next"}}``.
+    """
+    return {
+        resource: items,
+        "cursors": {"prev": previous_cursor, "next": next_cursor},
+    }
+
+
+def _idempotency_key(body: dict[str, Any]) -> str | None:
+    """Resolve the idempotency key for a mutation.
+
+    inDrive's guideline puts a generated ``idempotency_key`` UUID in the
+    request body. The ``Idempotency-Key`` header is accepted as an
+    alternative for callers that cannot send a body.
+    """
+    value = body.get("idempotency_key")
+    if value is not None:
+        if not isinstance(value, str):
+            raise ApiError(
+                422,
+                "invalid_field",
+                "idempotency_key must be a UUID string.",
+                field="idempotency_key",
+            )
+        try:
+            uuid.UUID(value)
+        except ValueError as error:
+            raise ApiError(
+                422,
+                "invalid_field",
+                "idempotency_key must be a UUID.",
+                field="idempotency_key",
+            ) from error
+        return value
+    return request.headers.get("Idempotency-Key")
 
 
 def _encode_event_cursor(
@@ -510,7 +567,7 @@ def _mutation(view=None, *, requires_downstream: bool = True):
     business mutations are therefore only served when a downstream system owns
     the booking.
 
-    Administrative routes — webhook registration, credential management — do
+    Administrative routes â€” webhook registration, credential management â€” do
     not create business state and pass ``requires_downstream=False``.
     """
 
@@ -612,7 +669,7 @@ def list_products():
             if has_more and products
             else None
         )
-    return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
+    return jsonify(_collection("products", data, next_cursor))
 
 
 @api.get("/events")
@@ -661,7 +718,7 @@ def list_events():
             for event in events
         ]
         next_cursor = _encode_event_cursor(events[-1], resource_type, event_type) if has_more and events else None
-    return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
+    return jsonify(_collection("events", data, next_cursor))
 
 
 @api.get("/events/<string:event_id>")
@@ -678,7 +735,7 @@ def get_event(event_id: str):
         )
         if event is None:
             raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
-        from bolt_sandbox.events import envelope_for_row
+        from indrive_ops.events import envelope_for_row
 
         return jsonify(_response_body(envelope_for_row(event)))
 
@@ -715,7 +772,7 @@ def create_ride_estimate():
                 session,
                 principal,
                 "POST:/v1/ride-estimates",
-                request.headers.get("Idempotency-Key"),
+                _idempotency_key(body),
                 body,
             )
             if not is_new:
@@ -753,9 +810,8 @@ def create_ride_estimate():
                     )
                 except ProviderError as error:
                     raise error.to_api_error() from error
-                minimum = estimate.fare.minimum_minor
-                maximum = estimate.fare.maximum_minor
-                pricing_source = estimate.fare.source
+                minimum = estimate.fare.recommended_minor
+                fare_source = estimate.fare.source
                 quote = RideEstimate(
                     public_id=new_public_id("est"),
                     application_id=principal.application_id,
@@ -770,15 +826,14 @@ def create_ride_estimate():
                     stops=normalized_stops,
                     distance_meters=estimate.route.distance_meters,
                     duration_seconds=estimate.route.duration_seconds,
-                    fare_minimum=minimum,
-                    fare_maximum=maximum,
+                    recommended_fare_minor=minimum,
                     currency=estimate.fare.currency,
-                    pricing_source=pricing_source,
-                    pricing_source_version=estimate.fare.source_version,
+                    fare_source=fare_source,
+                    fare_source_version=estimate.fare.source_version,
                     routing_source=estimate.route.source,
                     routing_source_version=estimate.route.source_version,
                     expires_at=utcnow() + timedelta(
-                        seconds=int(product.capabilities.get("synthetic_policy", {}).get("quote_ttl_seconds", 300))
+                        seconds=int(product.capabilities.get("booking_policy", {}).get("quote_ttl_seconds", 300))
                     ),
                 )
                 session.add(quote)
@@ -800,11 +855,10 @@ def create_ride_estimate():
                     "availability": estimate.availability,
                     "availability_source": estimate.availability_source,
                     "fare": {
-                        "minimum": minimum,
-                        "maximum": maximum,
+                        "recommended": minimum,
                         "currency": quote.currency,
-                        "source": quote.pricing_source,
-                        "source_version": quote.pricing_source_version,
+                        "source": quote.fare_source,
+                        "source_version": quote.fare_source_version,
                     },
                     "expires_at": _timestamp(quote.expires_at),
                     "environment": quote.environment,
@@ -860,7 +914,7 @@ def create_delivery_quote():
                 session,
                 principal,
                 "POST:/v1/delivery-quotes",
-                request.headers.get("Idempotency-Key"),
+                _idempotency_key(body),
                 body,
             )
             if not is_new:
@@ -870,7 +924,7 @@ def create_delivery_quote():
                 constraints = product.capabilities.get("package_constraints", {})
                 if any(dims[key] > int(constraints.get(key, 2000)) for key in dims) or weight > int(constraints.get("weight_grams", 100_000)):
                     raise ApiError(422, "package_out_of_policy", "The package exceeds this synthetic product's configured limits.", field="package")
-                minimum, maximum, pricing_source = _operator_pricebook(product)
+                minimum, fare_source = _operator_pricebook(product)
                 quote = DeliveryQuote(
                     public_id=new_public_id("dqt"),
                     application_id=principal.application_id,
@@ -881,13 +935,12 @@ def create_delivery_quote():
                     package=normalized_package,
                     distance_meters=None,
                     duration_seconds=None,
-                    fare_minimum=minimum,
-                    fare_maximum=maximum,
+                    recommended_fare_minor=minimum,
                     currency=product.currency,
-                    pricing_source=pricing_source,
+                    fare_source=fare_source,
                     routing_source="unconfigured",
                     expires_at=utcnow() + timedelta(
-                        seconds=int(product.capabilities.get("synthetic_policy", {}).get("quote_ttl_seconds", 300))
+                        seconds=int(product.capabilities.get("booking_policy", {}).get("quote_ttl_seconds", 300))
                     ),
                 )
                 session.add(quote)
@@ -902,10 +955,9 @@ def create_delivery_quote():
                     "duration_seconds": None,
                     "route_source": quote.routing_source,
                     "fare": {
-                        "minimum": minimum,
-                        "maximum": maximum,
+                        "recommended": minimum,
                         "currency": quote.currency,
-                        "source": quote.pricing_source,
+                        "source": quote.fare_source,
                     },
                     "expires_at": _timestamp(quote.expires_at),
                     "environment": quote.environment,
@@ -950,20 +1002,45 @@ def create_ride():
     metadata = body.get("metadata", {})
     if not isinstance(metadata, dict):
         raise ApiError(422, "invalid_field", "metadata must be an object.", field="metadata")
-    if not request.headers.get("Idempotency-Key"):
-        raise ApiError(400, "idempotency_key_required", "Provide a valid Idempotency-Key header.")
+    offered_fare = body.get("offered_fare")
+    if offered_fare is not None and (
+        isinstance(offered_fare, bool) or not isinstance(offered_fare, int) or offered_fare <= 0
+    ):
+        raise ApiError(
+            422,
+            "invalid_field",
+            "offered_fare must be a positive integer in minor currency units.",
+            field="offered_fare",
+        )
+    idempotency_key = _idempotency_key(body)
+    if not idempotency_key:
+        raise ApiError(
+            400,
+            "idempotency_key_required",
+            "Provide an idempotency_key UUID in the request body.",
+        )
     session = Session(current_app.extensions["database_engine"])
     try:
         with session.begin():
-            record, is_new = claim_idempotency(session, principal, "POST:/v1/rides", request.headers.get("Idempotency-Key"), body)
+            record, is_new = claim_idempotency(session, principal, "POST:/v1/rides", idempotency_key, body)
             if not is_new:
                 replay = (record.response_status, record.response_body)
             else:
                 quote = consume_quote(session, RideEstimate, estimate_public_id, principal)
+                if offered_fare is None:
+                    # The recommended amount is what the platform pre-fills.
+                    offered_fare = quote.recommended_fare_minor
+                if offered_fare < quote.recommended_fare_minor:
+                    raise ApiError(
+                        422,
+                        "offered_fare_below_recommended",
+                        "The offered fare must not be below the recommended minimum fare.",
+                        field="offered_fare",
+                    )
                 now = utcnow()
                 providers = _providers()
                 status = initial_ride_status(RideMode(quote.booking_mode))
-                policy_window = int(session.get(Product, quote.product_id).capabilities.get("synthetic_policy", {}).get("flexible_booking_expiry_hours", 24))
+                policy_window = int(session.get(Product, quote.product_id).capabilities.get("booking_policy", {}).get("flexible_booking_expiry_hours", 24))
                 ride = Ride(
                     public_id=new_public_id("ride"),
                     application_id=principal.application_id,
@@ -985,11 +1062,11 @@ def create_ride():
                     booked_local_date=quote.booked_local_date,
                     timezone_name=quote.timezone_name,
                     booking_expires_at=now + timedelta(hours=policy_window) if quote.booking_mode == "flexible_date" else None,
-                    fare_minimum=quote.fare_minimum,
-                    fare_maximum=quote.fare_maximum,
+                    recommended_fare_minor=quote.recommended_fare_minor,
+                    offered_fare_minor=offered_fare,
                     currency=quote.currency,
-                    pricing_source=quote.pricing_source,
-                    pricing_source_version=quote.pricing_source_version,
+                    fare_source=quote.fare_source,
+                    fare_source_version=quote.fare_source_version,
                     routing_source=quote.routing_source,
                     routing_source_version=quote.routing_source_version,
                     booking_provider=providers.name,
@@ -1093,7 +1170,7 @@ def list_rides():
         rides = rides[:limit]
         data = [_ride_data(ride) for ride in rides]
         next_cursor = _encode_ride_cursor(rides[-1], principal) if has_more and rides else None
-    return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
+    return jsonify(_collection("rides", data, next_cursor))
 
 
 @api.get("/rides/<string:ride_id>")
@@ -1547,75 +1624,398 @@ def _location_update_data(ride_public_id: str, update: RideLocationUpdate) -> di
     }
 
 
-@api.post("/rides/<string:ride_id>/cancel")
-@require_scope("rides:write")
-@_mutation
-def cancel_ride(ride_id: str):
-    principal = g.principal
-    body = _json_object() if request.data else {}
-    session = Session(current_app.extensions["database_engine"])
+def _check_if_match(ride) -> None:
+    """Honour a conditional update.
+
+    inDrive's guideline requires ``PATCH`` to carry the resource ``etag``
+    back in ``If-Match``, and to answer ``412 Precondition Failed`` when the
+    version no longer matches.
+    """
+    supplied = request.headers.get("If-Match")
+    if not supplied:
+        return
+    candidate = supplied.strip().strip('"')
+    if candidate != str(ride.version):
+        raise ApiError(
+            412,
+            "precondition_failed",
+            "The resource has changed since it was read.",
+        )
+
+
+def _apply_ride_cancellation(session: Session, principal, ride, body) -> dict[str, Any]:
+    """Cancel a ride at the requester's request."""
     try:
-        with session.begin():
-            record, is_new = claim_idempotency(session, principal, f"POST:/v1/rides/{ride_id}/cancel", request.headers.get("Idempotency-Key"), body)
-            if not is_new:
-                result = (record.response_status, record.response_body)
-            else:
-                ride = session.scalar(select(Ride).where(
-                    Ride.public_id == ride_id,
-                    Ride.application_id == principal.application_id,
-                    Ride.environment == principal.environment,
-                ).with_for_update())
-                if ride is None:
-                    raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
-                try:
-                    validate_ride_transition(RideMode(ride.booking_mode), RideStatus(ride.status), RideStatus.CANCELLED, RideActor.APP)
-                except InvalidRideTransition as error:
-                    raise ApiError(409, "ride_not_cancellable", str(error)) from error
-                old_status = ride.status
-                now = utcnow()
-                ride.status, ride.status_changed_at, ride.updated_at = RideStatus.CANCELLED.value, now, now
-                ride.terminal_at = now
-                ride.version += 1
-                ride.event_sequence += 1
-                providers = _providers()
-                if providers.booking_is_external:
-                    # The local record reflects the requester's intent; the
-                    # owning system is told separately and durably.
-                    ride.booking_state = "cancelling"
-                    schedule_job(
-                        session,
-                        principal=principal,
-                        job_type="cancel_ride_booking",
-                        payload={
-                            "ride_id": ride.public_id,
-                            "expected_version": ride.version,
-                        },
-                        dedupe_key=f"ride:{ride.public_id}:booking-cancel",
-                    )
-                session.query(GuestAction).filter(
-                    GuestAction.ride_id == ride.id,
-                    GuestAction.consumed_at.is_(None),
-                    GuestAction.revoked_at.is_(None),
-                ).update({GuestAction.revoked_at: now}, synchronize_session=False)
-                session.add(RideTransition(ride_id=ride.id, sequence=ride.event_sequence, from_status=old_status, to_status=ride.status, actor="app", occurred_at=now))
-                data = _ride_data(ride)
-                emit_event(session, principal=principal, resource_type="ride", resource_id=ride.public_id, sequence=ride.event_sequence, event_type="ride.cancelled", data=_ride_event_data(ride))
-                body_out = _response_body(data)
-                complete_idempotency(record, 200, body_out)
-                result = (200, body_out)
-        response = jsonify(result[1])
-        response.status_code = result[0]
-        if not is_new:
-            response.headers["Idempotent-Replayed"] = "true"
-        return response
-    finally:
-        session.close()
+        validate_ride_transition(
+            RideMode(ride.booking_mode), RideStatus(ride.status), RideStatus.CANCELLED, RideActor.APP
+        )
+    except InvalidRideTransition as error:
+        raise ApiError(409, "ride_not_cancellable", str(error)) from error
+    old_status = ride.status
+    now = utcnow()
+    ride.status, ride.status_changed_at, ride.updated_at = RideStatus.CANCELLED.value, now, now
+    ride.terminal_at = now
+    ride.version += 1
+    ride.event_sequence += 1
+    providers = _providers()
+    if providers.booking_is_external:
+        # The local record reflects the requester's intent; the owning system
+        # is told separately and durably.
+        ride.booking_state = "cancelling"
+        schedule_job(
+            session,
+            principal=principal,
+            job_type="cancel_ride_booking",
+            payload={"ride_id": ride.public_id, "expected_version": ride.version},
+            dedupe_key=f"ride:{ride.public_id}:booking-cancel",
+        )
+    session.query(GuestAction).filter(
+        GuestAction.ride_id == ride.id,
+        GuestAction.consumed_at.is_(None),
+        GuestAction.revoked_at.is_(None),
+    ).update({"revoked_at": now}, synchronize_session=False)
+    session.add(
+        RideTransition(
+            ride_id=ride.id,
+            sequence=ride.event_sequence,
+            from_status=old_status,
+            to_status=ride.status,
+            actor="app",
+            occurred_at=now,
+        )
+    )
+    data = _ride_data(ride)
+    emit_event(
+        session,
+        principal=principal,
+        resource_type="ride",
+        resource_id=ride.public_id,
+        sequence=ride.event_sequence,
+        event_type="ride.cancelled",
+        data=_ride_event_data(ride),
+    )
+    return data
 
 
-@api.post("/rides/<string:ride_id>/reschedule")
+def _apply_ride_reschedule(session: Session, principal, ride, body) -> dict[str, Any]:
+    """Move a ride to a different time."""
+    mode = RideMode(ride.booking_mode)
+    current = RideStatus(ride.status)
+    product = session.get(Product, ride.product_id)
+    now = utcnow()
+    event_type = "ride.rescheduled"
+    notification_id = None
+    if current == RideStatus.FLEXIBLE_BOOKING_OPEN and mode == RideMode.FLEXIBLE_DATE:
+        try:
+            validate_ride_transition(mode, current, current, RideActor.APP, reschedule=True)
+        except InvalidRideTransition as error:
+            raise ApiError(409, "ride_not_reschedulable", str(error)) from error
+        booked_date = _date(body.get("booked_local_date"), "booked_local_date")
+        timezone_name = _required_string(body.get("timezone"), "timezone", 80)
+        zone = _zone(timezone_name, "timezone")
+        _validate_flexible_date(booked_date, timezone_name, product)
+        old_actions = session.scalars(
+            select(GuestAction).where(
+                GuestAction.ride_id == ride.id,
+                GuestAction.consumed_at.is_(None),
+                GuestAction.revoked_at.is_(None),
+            ).with_for_update()
+        ).all()
+        for action in old_actions:
+            action.revoked_at = now
+        expiry_hours = int(
+            product.capabilities.get("booking_policy", {}).get("flexible_booking_expiry_hours", 24)
+        )
+        ride.booked_local_date = booked_date
+        ride.timezone_name = zone.key
+        ride.pickup_at = None
+        ride.booking_expires_at = now + timedelta(hours=expiry_hours)
+        token = secrets.token_urlsafe(36)
+        new_action = GuestAction(
+            ride_id=ride.id,
+            application_id=principal.application_id,
+            environment=principal.environment,
+            notification_public_id=new_public_id("ntf"),
+            token_hash=guest_token_digest(token),
+            token_ciphertext=encrypt(token),
+            expires_at=ride.booking_expires_at,
+            created_by_generation=ride.schedule_generation + 1,
+            notification_status="queued" if _providers().notifications_are_external else "not_sent",
+        )
+        session.add(new_action)
+        session.flush()
+        notification_id = new_action.notification_public_id
+        event_type = "ride.flexible_booking_rescheduled"
+        if _providers().notifications_are_external:
+            schedule_job(
+                session,
+                principal=principal,
+                job_type="deliver_guest_notification",
+                payload={
+                    "ride_id": ride.public_id,
+                    "notification_id": notification_id,
+                },
+                dedupe_key=f"ride:{ride.public_id}:notify:{ride.schedule_generation + 1}",
+            )
+    elif current == RideStatus.SCHEDULED and mode == RideMode.SCHEDULED:
+        try:
+            validate_ride_transition(mode, current, current, RideActor.APP, reschedule=True)
+        except InvalidRideTransition as error:
+            raise ApiError(409, "ride_not_reschedulable", str(error)) from error
+        timezone_name = _required_string(body.get("timezone"), "timezone", 80)
+        ride.pickup_at = _parse_fixed_time(body.get("pickup_at"), timezone_name, product)
+        ride.timezone_name = timezone_name
+    elif mode == RideMode.FLEXIBLE_DATE and current in {
+        RideStatus.FLEXIBLE_TIME_SELECTED,
+        RideStatus.SCHEDULED,
+        RideStatus.DISPATCH_WINDOW_OPEN,
+    }:
+        try:
+            validate_ride_transition(mode, current, RideStatus.SCHEDULED, RideActor.APP, reschedule=True)
+        except InvalidRideTransition as error:
+            raise ApiError(409, "ride_not_reschedulable", str(error)) from error
+        timezone_name = _required_string(body.get("timezone"), "timezone", 80)
+        pickup_at = _parse_fixed_time(body.get("pickup_at"), timezone_name, product)
+        ride.pickup_at = pickup_at
+        ride.timezone_name = timezone_name
+        ride.booked_local_date = pickup_at.astimezone(_zone(timezone_name, "timezone")).date()
+        ride.booking_expires_at = None
+        ride.status = RideStatus.SCHEDULED.value
+        old_actions = session.scalars(
+            select(GuestAction).where(
+                GuestAction.ride_id == ride.id,
+                GuestAction.consumed_at.is_(None),
+                GuestAction.revoked_at.is_(None),
+            ).with_for_update()
+        ).all()
+        for action in old_actions:
+            action.revoked_at = now
+    else:
+        raise ApiError(
+            409,
+            "ride_not_reschedulable",
+            "Rescheduling is allowed only before dispatch search starts.",
+        )
+
+    ride.schedule_generation += 1
+    ride.version += 1
+    ride.event_sequence += 1
+    ride.updated_at = now
+    ride.status_changed_at = now if ride.status != current.value else ride.status_changed_at
+    providers = _providers()
+    if providers.booking_is_external and ride.pickup_at is not None:
+        # The owning system has to be told about the new time.
+        schedule_job(
+            session,
+            principal=principal,
+            job_type="reschedule_ride_booking",
+            payload={
+                "ride_id": ride.public_id,
+                "expected_version": ride.version,
+                "pickup_at": _timestamp(ride.pickup_at),
+            },
+            dedupe_key=f"ride:{ride.public_id}:booking-reschedule:{ride.schedule_generation}",
+        )
+    session.add(
+        RideTransition(
+            ride_id=ride.id,
+            sequence=ride.event_sequence,
+            from_status=current.value,
+            to_status=ride.status,
+            actor=RideActor.APP.value,
+            occurred_at=now,
+        )
+    )
+    data = _ride_event_data(ride)
+    emit_event(
+        session,
+        principal=principal,
+        resource_type="ride",
+        resource_id=ride.public_id,
+        sequence=ride.event_sequence,
+        event_type=event_type,
+        data=data,
+    )
+    if ride.status == RideStatus.FLEXIBLE_BOOKING_OPEN.value:
+        schedule_job(
+            session,
+            principal=principal,
+            job_type="expire_flexible_booking",
+            payload={
+                "ride_id": ride.public_id,
+                "expected_version": ride.version,
+                "expected_generation": ride.schedule_generation,
+            },
+            dedupe_key=f"ride:{ride.public_id}:expire:{ride.schedule_generation}",
+            run_at=ride.booking_expires_at,
+        )
+    if notification_id is not None:
+        data["guest_notification_id"] = notification_id
+        data["guest_notification_status"] = (
+            "queued" if _providers().notifications_are_external else "not_sent"
+        )
+    return _ride_data(ride)
+
+
+def _apply_ride_offer_acceptance(session: Session, principal, ride, body) -> dict[str, Any]:
+    """Accept one driver's counter-offer."""
+    offer_public_id = _required_string(body.get("accepted_offer_id"), "accepted_offer_id", 64)
+    offer = session.scalar(
+        select(RideOffer).where(
+            RideOffer.ride_id == ride.id,
+            (RideOffer.public_id == offer_public_id) | (RideOffer.external_offer_id == offer_public_id),
+        )
+    )
+    if offer is None:
+        raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+    if offer.status != "pending":
+        raise ApiError(409, "ride_offer_not_available", "That offer is no longer available.")
+    current = RideStatus(ride.status)
+    if current not in {RideStatus.OFFERED, RideStatus.COUNTERED}:
+        raise ApiError(
+            409,
+            "ride_offer_not_acceptable",
+            "An offer can only be accepted while the fare is still being negotiated.",
+        )
+    now = utcnow()
+    offer.status = "accepted"
+    offer.updated_at = now
+    for other in session.scalars(
+        select(RideOffer).where(
+            RideOffer.ride_id == ride.id,
+            RideOffer.id != offer.id,
+            RideOffer.status == "pending",
+        )
+    ).all():
+        other.status = "declined"
+        other.updated_at = now
+    ride.agreed_fare_minor = offer.offered_fare_minor
+    ride.version += 1
+    ride.event_sequence += 1
+    ride.updated_at = now
+    session.add(
+        RideTransition(
+            ride_id=ride.id,
+            sequence=ride.event_sequence,
+            from_status=current.value,
+            to_status=RideStatus.DRIVER_ASSIGNED.value,
+            actor=RideActor.APP.value,
+            occurred_at=now,
+        )
+    )
+    _assign_driver_from_offer(session, ride, offer, now)
+    ride.status = RideStatus.DRIVER_ASSIGNED.value
+    ride.status_changed_at = now
+    emit_event(
+        session,
+        principal=principal,
+        resource_type="ride",
+        resource_id=ride.public_id,
+        sequence=ride.event_sequence,
+        event_type="ride.driver_assigned",
+        data=_ride_event_data(ride),
+    )
+    return _ride_data(ride)
+
+
+def _assign_driver_from_offer(session: Session, ride, offer, now) -> None:
+    """Bind the driver who made the accepted offer."""
+    existing = session.scalar(
+        select(RideDriverAssignment.id).where(RideDriverAssignment.ride_id == ride.id)
+    )
+    if existing is not None:
+        return
+    driver = Driver(
+        application_id=ride.application_id,
+        environment=ride.environment,
+        display_name=offer.driver_label[:80],
+        vehicle_summary=offer.vehicle_summary or {},
+        source="provider_supplied",
+    )
+    session.add(driver)
+    session.flush()
+    session.add(
+        RideDriverAssignment(
+            ride_id=ride.id,
+            driver_id=driver.id,
+            application_id=ride.application_id,
+            environment=ride.environment,
+            assigned_at=now,
+        )
+    )
+
+
+def _apply_ride_offer_change(session: Session, principal, ride, body) -> dict[str, Any]:
+    """Make a new fare offer instead of accepting a counter-offer."""
+    offered = body.get("offered_fare")
+    if isinstance(offered, bool) or not isinstance(offered, int) or offered <= 0:
+        raise ApiError(
+            422,
+            "invalid_field",
+            "offered_fare must be a positive integer in minor currency units.",
+            field="offered_fare",
+        )
+    if offered < ride.recommended_fare_minor:
+        raise ApiError(
+            422,
+            "offered_fare_below_recommended",
+            "The offered fare must not be below the recommended minimum fare.",
+            field="offered_fare",
+        )
+    current = RideStatus(ride.status)
+    if current not in {RideStatus.OFFERED, RideStatus.COUNTERED}:
+        raise ApiError(
+            409,
+            "ride_offer_not_changeable",
+            "The fare cannot be changed once it has been agreed.",
+        )
+    now = utcnow()
+    ride.offered_fare_minor = offered
+    ride.version += 1
+    ride.event_sequence += 1
+    ride.updated_at = now
+    if current == RideStatus.COUNTERED:
+        ride.status = RideStatus.OFFERED.value
+        ride.status_changed_at = now
+    session.add(
+        RideTransition(
+            ride_id=ride.id,
+            sequence=ride.event_sequence,
+            from_status=current.value,
+            to_status=ride.status,
+            actor=RideActor.APP.value,
+            occurred_at=now,
+        )
+    )
+    for offer in session.scalars(
+        select(RideOffer).where(
+            RideOffer.ride_id == ride.id,
+            RideOffer.status == "pending",
+        )
+    ).all():
+        offer.status = "expired"
+        offer.updated_at = now
+    emit_event(
+        session,
+        principal=principal,
+        resource_type="ride",
+        resource_id=ride.public_id,
+        sequence=ride.event_sequence,
+        event_type="ride.offer_changed",
+        data=_ride_event_data(ride),
+    )
+    return _ride_data(ride)
+
+
+@api.patch("/rides/<string:ride_id>")
 @require_scope("rides:write")
 @_mutation
-def reschedule_ride(ride_id: str):
+def update_ride(ride_id: str):
+    """Update a ride.
+
+    One resource, one method. The operation is selected by the body rather
+    than by a verb in the path, which is inDrive's convention.
+    """
     principal = g.principal
     body = _json_object()
     session = Session(current_app.extensions["database_engine"])
@@ -1624,8 +2024,8 @@ def reschedule_ride(ride_id: str):
             record, is_new = claim_idempotency(
                 session,
                 principal,
-                f"POST:/v1/rides/{ride_id}/reschedule",
-                request.headers.get("Idempotency-Key"),
+                f"PATCH:/v1/rides/{ride_id}",
+                _idempotency_key(body),
                 body,
             )
             if not is_new:
@@ -1642,185 +2042,18 @@ def reschedule_ride(ride_id: str):
                 )
                 if ride is None:
                     raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
-                mode = RideMode(ride.booking_mode)
-                current = RideStatus(ride.status)
-                product = session.get(Product, ride.product_id)
-                now = utcnow()
-                event_type = "ride.rescheduled"
-                notification_id = None
-                if current == RideStatus.FLEXIBLE_BOOKING_OPEN and mode == RideMode.FLEXIBLE_DATE:
-                    try:
-                        validate_ride_transition(
-                            mode,
-                            current,
-                            current,
-                            RideActor.APP,
-                            reschedule=True,
-                        )
-                    except InvalidRideTransition as error:
-                        raise ApiError(409, "ride_not_reschedulable", str(error)) from error
-                    booked_date = _date(body.get("booked_local_date"), "booked_local_date")
-                    timezone_name = _required_string(body.get("timezone"), "timezone", 80)
-                    zone = _zone(timezone_name, "timezone")
-                    _validate_flexible_date(booked_date, timezone_name, product)
-                    old_actions = session.scalars(
-                        select(GuestAction).where(
-                            GuestAction.ride_id == ride.id,
-                            GuestAction.consumed_at.is_(None),
-                            GuestAction.revoked_at.is_(None),
-                        ).with_for_update()
-                    ).all()
-                    for action in old_actions:
-                        action.revoked_at = now
-                    expiry_hours = int(
-                        product.capabilities.get("synthetic_policy", {}).get(
-                            "flexible_booking_expiry_hours", 24
-                        )
-                    )
-                    ride.booked_local_date = booked_date
-                    ride.timezone_name = zone.key
-                    ride.pickup_at = None
-                    ride.booking_expires_at = now + timedelta(hours=expiry_hours)
-                    token = secrets.token_urlsafe(36)
-                    new_action = GuestAction(
-                        ride_id=ride.id,
-                        application_id=principal.application_id,
-                        environment=principal.environment,
-                        notification_public_id=new_public_id("ntf"),
-                        token_hash=guest_token_digest(token),
-                        token_ciphertext=encrypt(token),
-                        expires_at=ride.booking_expires_at,
-                        created_by_generation=ride.schedule_generation + 1,
-                        notification_status="queued" if _providers().notifications_are_external else "not_sent",
-                    )
-                    session.add(new_action)
-                    session.flush()
-                    notification_id = new_action.notification_public_id
-                    event_type = "ride.flexible_booking_rescheduled"
-                    if _providers().notifications_are_external:
-                        schedule_job(
-                            session,
-                            principal=principal,
-                            job_type="deliver_guest_notification",
-                            payload={
-                                "ride_id": ride.public_id,
-                                "notification_id": notification_id,
-                            },
-                            dedupe_key=f"ride:{ride.public_id}:notify:{ride.schedule_generation + 1}",
-                        )
-                elif current == RideStatus.SCHEDULED and mode == RideMode.SCHEDULED:
-                    try:
-                        validate_ride_transition(
-                            mode,
-                            current,
-                            current,
-                            RideActor.APP,
-                            reschedule=True,
-                        )
-                    except InvalidRideTransition as error:
-                        raise ApiError(409, "ride_not_reschedulable", str(error)) from error
-                    timezone_name = _required_string(body.get("timezone"), "timezone", 80)
-                    pickup_at = _parse_fixed_time(body.get("pickup_at"), timezone_name, product)
-                    ride.pickup_at = pickup_at
-                    ride.timezone_name = timezone_name
-                elif mode == RideMode.FLEXIBLE_DATE and current in {
-                    RideStatus.FLEXIBLE_TIME_SELECTED,
-                    RideStatus.SCHEDULED,
-                    RideStatus.DISPATCH_WINDOW_OPEN,
-                }:
-                    try:
-                        validate_ride_transition(
-                            mode,
-                            current,
-                            RideStatus.SCHEDULED,
-                            RideActor.APP,
-                            reschedule=True,
-                        )
-                    except InvalidRideTransition as error:
-                        raise ApiError(409, "ride_not_reschedulable", str(error)) from error
-                    timezone_name = _required_string(body.get("timezone"), "timezone", 80)
-                    pickup_at = _parse_fixed_time(body.get("pickup_at"), timezone_name, product)
-                    ride.pickup_at = pickup_at
-                    ride.timezone_name = timezone_name
-                    ride.booked_local_date = pickup_at.astimezone(_zone(timezone_name, "timezone")).date()
-                    ride.booking_expires_at = None
-                    ride.status = RideStatus.SCHEDULED.value
-                    old_actions = session.scalars(
-                        select(GuestAction).where(
-                            GuestAction.ride_id == ride.id,
-                            GuestAction.consumed_at.is_(None),
-                            GuestAction.revoked_at.is_(None),
-                        ).with_for_update()
-                    ).all()
-                    for action in old_actions:
-                        action.revoked_at = now
+                _check_if_match(ride)
+                if body.get("status") == "cancelled":
+                    data = _apply_ride_cancellation(session, principal, ride, body)
+                elif "accepted_offer_id" in body:
+                    data = _apply_ride_offer_acceptance(session, principal, ride, body)
+                elif "offered_fare" in body:
+                    data = _apply_ride_offer_change(session, principal, ride, body)
                 else:
-                    raise ApiError(
-                        409,
-                        "ride_not_reschedulable",
-                        "Rescheduling is allowed only before dispatch search starts.",
-                    )
-
-                ride.schedule_generation += 1
-                ride.version += 1
-                ride.event_sequence += 1
-                ride.updated_at = now
-                ride.status_changed_at = now if ride.status != current.value else ride.status_changed_at
-                providers = _providers()
-                if providers.booking_is_external and ride.pickup_at is not None:
-                    # The owning system has to be told about the new time.
-                    schedule_job(
-                        session,
-                        principal=principal,
-                        job_type="reschedule_ride_booking",
-                        payload={
-                            "ride_id": ride.public_id,
-                            "expected_version": ride.version,
-                            "pickup_at": _timestamp(ride.pickup_at),
-                        },
-                        dedupe_key=f"ride:{ride.public_id}:booking-reschedule:{ride.schedule_generation}",
-                    )
-                session.add(
-                    RideTransition(
-                        ride_id=ride.id,
-                        sequence=ride.event_sequence,
-                        from_status=current.value,
-                        to_status=ride.status,
-                        actor=RideActor.APP.value,
-                        occurred_at=now,
-                    )
-                )
-                data = _ride_event_data(ride)
-                emit_event(
-                    session,
-                    principal=principal,
-                    resource_type="ride",
-                    resource_id=ride.public_id,
-                    sequence=ride.event_sequence,
-                    event_type=event_type,
-                    data=data,
-                )
-                if ride.status == RideStatus.FLEXIBLE_BOOKING_OPEN.value:
-                    schedule_job(
-                        session,
-                        principal=principal,
-                        job_type="expire_flexible_booking",
-                        payload={
-                            "ride_id": ride.public_id,
-                            "expected_version": ride.version,
-                            "expected_generation": ride.schedule_generation,
-                        },
-                        dedupe_key=f"ride:{ride.public_id}:expire:{ride.schedule_generation}",
-                        run_at=ride.booking_expires_at,
-                    )
-                if notification_id is not None:
-                    data["guest_notification_id"] = notification_id
-                    data["guest_notification_status"] = (
-                        "queued" if _providers().notifications_are_external else "not_sent"
-                    )
-                response_body = _response_body(data)
-                complete_idempotency(record, 200, response_body)
-                result = (200, response_body)
+                    data = _apply_ride_reschedule(session, principal, ride, body)
+                body_out = _response_body(data)
+                complete_idempotency(record, 200, body_out)
+                result = (200, body_out)
         response = jsonify(result[1])
         response.status_code = result[0]
         if not is_new:
@@ -1828,6 +2061,49 @@ def reschedule_ride(ride_id: str):
         return response
     finally:
         session.close()
+
+
+@api.get("/rides/<string:ride_id>/offers")
+@require_scope("rides:read")
+def list_ride_offers(ride_id: str):
+    """List the drivers' responses to the rider's fare offer."""
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        ride = session.scalar(
+            select(Ride).where(
+                Ride.public_id == ride_id,
+                Ride.application_id == principal.application_id,
+                Ride.environment == principal.environment,
+            )
+        )
+        if ride is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        offers = session.scalars(
+            select(RideOffer)
+            .where(
+                RideOffer.ride_id == ride.id,
+                RideOffer.application_id == principal.application_id,
+                RideOffer.environment == principal.environment,
+            )
+            .order_by(RideOffer.offered_fare_minor.asc(), RideOffer.created_at.asc())
+        ).all()
+        data = [
+            {
+                "id": offer.public_id,
+                "external_offer_id": offer.external_offer_id,
+                "driver_label": offer.driver_label,
+                "driver_rating": float(offer.driver_rating) if offer.driver_rating is not None else None,
+                "vehicle": offer.vehicle_summary,
+                "offered_fare": offer.offered_fare_minor,
+                "currency": offer.currency,
+                "arrival_estimate_seconds": offer.arrival_estimate_seconds,
+                "distance_meters": offer.distance_meters,
+                "status": offer.status,
+                "created_at": _timestamp(offer.created_at),
+            }
+            for offer in offers
+        ]
+    return jsonify(_collection("offers", data))
 
 
 @api.post("/deliveries")
@@ -1843,14 +2119,33 @@ def create_delivery():
     recipient = _validate_contact(body.get("recipient"), "recipient")
     sender_phone = _required_string(body["sender"].get("phone"), "sender.phone", 16)
     recipient_phone = _required_string(body["recipient"].get("phone"), "recipient.phone", 16)
+    offered_fare = body.get("offered_fare")
+    if offered_fare is not None and (
+        isinstance(offered_fare, bool) or not isinstance(offered_fare, int) or offered_fare <= 0
+    ):
+        raise ApiError(
+            422,
+            "invalid_field",
+            "offered_fare must be a positive integer in minor currency units.",
+            field="offered_fare",
+        )
     session = Session(current_app.extensions["database_engine"])
     try:
         with session.begin():
-            record, is_new = claim_idempotency(session, principal, "POST:/v1/deliveries", request.headers.get("Idempotency-Key"), body)
+            record, is_new = claim_idempotency(session, principal, "POST:/v1/deliveries", _idempotency_key(body), body)
             if not is_new:
                 result = (record.response_status, record.response_body)
             else:
                 quote = consume_quote(session, DeliveryQuote, quote_public_id, principal)
+                if offered_fare is None:
+                    offered_fare = quote.recommended_fare_minor
+                if offered_fare < quote.recommended_fare_minor:
+                    raise ApiError(
+                        422,
+                        "offered_fare_below_recommended",
+                        "The offered fare must not be below the recommended minimum fare.",
+                        field="offered_fare",
+                    )
                 delivery = Delivery(
                     public_id=new_public_id("del"),
                     application_id=principal.application_id,
@@ -1868,10 +2163,10 @@ def create_delivery():
                     package=quote.package,
                     pickup_note=_optional_string(body.get("pickup_note"), "pickup_note", 500),
                     dropoff_note=_optional_string(body.get("dropoff_note"), "dropoff_note", 500),
-                    fare_minimum=quote.fare_minimum,
-                    fare_maximum=quote.fare_maximum,
+                    recommended_fare_minor=quote.recommended_fare_minor,
+                    offered_fare_minor=offered_fare,
                     currency=quote.currency,
-                    pricing_source=quote.pricing_source,
+                    fare_source=quote.fare_source,
                     routing_source=quote.routing_source,
                 )
                 session.add(delivery)
@@ -1908,17 +2203,18 @@ def get_delivery(delivery_id: str):
         return jsonify(_response_body(_delivery_data(delivery)))
 
 
-@api.post("/deliveries/<string:delivery_id>/cancel")
+@api.patch("/deliveries/<string:delivery_id>")
 @require_scope("deliveries:write")
 @_mutation
-def cancel_delivery(delivery_id: str):
+def update_delivery(delivery_id: str):
+    """Update a delivery. The operation is selected by the body, not the path."""
     _require_delivery_surface()
     principal = g.principal
     body = _json_object() if request.data else {}
     session = Session(current_app.extensions["database_engine"])
     try:
         with session.begin():
-            record, is_new = claim_idempotency(session, principal, f"POST:/v1/deliveries/{delivery_id}/cancel", request.headers.get("Idempotency-Key"), body)
+            record, is_new = claim_idempotency(session, principal, f"PATCH:/v1/deliveries/{delivery_id}", _idempotency_key(body), body)
             if not is_new:
                 result = (record.response_status, record.response_body)
             else:
@@ -1929,6 +2225,13 @@ def cancel_delivery(delivery_id: str):
                 ).with_for_update())
                 if delivery is None:
                     raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+                if body.get("status") != "cancelled":
+                    raise ApiError(
+                        422,
+                        "unsupported_delivery_change",
+                        "The only supported delivery change is cancellation.",
+                        field="status",
+                    )
                 try:
                     validate_delivery_transition(DeliveryStatus(delivery.status), DeliveryStatus.CANCELLED, DeliveryActor.APP)
                 except InvalidDeliveryTransition as error:
@@ -1971,7 +2274,7 @@ def select_guest_time():
                 raise ApiError(401, "invalid_guest_action", "The guest action is invalid or expired.")
             principal = Principal(action.application_id, "", None, action.environment, frozenset())
             enforce_rate_limit(principal)
-            record, is_new = claim_idempotency(session, principal, "POST:/v1/guest-bookings/select-time", request.headers.get("Idempotency-Key"), body)
+            record, is_new = claim_idempotency(session, principal, "POST:/v1/guest-bookings/select-time", _idempotency_key(body), body)
             if not is_new:
                 result = (record.response_status, record.response_body)
             else:
@@ -2043,7 +2346,7 @@ def retrieve_guest_notification(notification_id: str):
                 session,
                 principal,
                 f"POST:/v1/test/guest-notifications/{notification_id}/retrieve",
-                request.headers.get("Idempotency-Key"),
+                _idempotency_key(_json_object()),
                 _json_object(),
             )
             if not is_new:
@@ -2069,8 +2372,8 @@ def retrieve_guest_notification(notification_id: str):
             token = decrypt(action.token_ciphertext)
             action.token_ciphertext = encrypt("")
             action.retrieved_at = utcnow()
-            response_body = {"data": {"notification_id": notification_id, "guest_action_token": token}}
-            safe_body = {"data": {"notification_id": notification_id}}
+            response_body = {"notification_id": notification_id, "guest_action_token": token}
+            safe_body = {"notification_id": notification_id}
             complete_idempotency(
                 record,
                 200,
@@ -2196,7 +2499,7 @@ def create_webhook():
                 session,
                 principal,
                 "POST:/v1/webhooks",
-                request.headers.get("Idempotency-Key"),
+                _idempotency_key(body),
                 body,
             )
             if not is_new:
@@ -2250,10 +2553,9 @@ def list_webhooks():
             .order_by(WebhookEndpoint.created_at.desc(), WebhookEndpoint.public_id.desc())
             .limit(limit + 1)
         ).all()
-        has_more = len(endpoints) > limit
         endpoints = endpoints[:limit]
         data = [_webhook_data(endpoint) for endpoint in endpoints]
-    return jsonify({"data": data, "has_more": has_more, "next_cursor": None})
+    return jsonify(_collection("webhooks", data))
 
 
 @api.get("/webhooks/<string:webhook_id>")
@@ -2282,7 +2584,7 @@ def update_webhook(webhook_id: str):
                 session,
                 principal,
                 f"PATCH:/v1/webhooks/{webhook_id}",
-                request.headers.get("Idempotency-Key"),
+                _idempotency_key(body),
                 body,
             )
             if not is_new:
@@ -2333,6 +2635,7 @@ def delete_webhook(webhook_id: str):
 @_mutation(requires_downstream=False)
 def rotate_webhook_secret(webhook_id: str):
     principal = g.principal
+    body = _json_object() if request.data else {}
     session = Session(current_app.extensions["database_engine"])
     try:
         with session.begin():
@@ -2340,8 +2643,8 @@ def rotate_webhook_secret(webhook_id: str):
                 session,
                 principal,
                 f"POST:/v1/webhooks/{webhook_id}/rotate-secret",
-                request.headers.get("Idempotency-Key"),
-                {},
+                _idempotency_key(body),
+                body,
             )
             if not is_new:
                 if record.response_secret_ciphertext is None:
@@ -2395,10 +2698,9 @@ def list_webhook_deliveries(webhook_id: str):
         deliveries = session.scalars(
             query.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.public_id.desc()).limit(limit + 1)
         ).all()
-        has_more = len(deliveries) > limit
         deliveries = deliveries[:limit]
         data = [_webhook_delivery_data(delivery, endpoint.public_id) for delivery in deliveries]
-    return jsonify({"data": data, "has_more": has_more, "next_cursor": None})
+    return jsonify(_collection("deliveries", data))
 
 
 @api.post("/webhooks/<string:webhook_id>/deliveries/<string:delivery_id>/replay")
@@ -2406,6 +2708,7 @@ def list_webhook_deliveries(webhook_id: str):
 @_mutation(requires_downstream=False)
 def replay_webhook_delivery(webhook_id: str, delivery_id: str):
     principal = g.principal
+    body = _json_object() if request.data else {}
     session = Session(current_app.extensions["database_engine"])
     try:
         with session.begin():
@@ -2413,8 +2716,8 @@ def replay_webhook_delivery(webhook_id: str, delivery_id: str):
                 session,
                 principal,
                 f"POST:/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
-                request.headers.get("Idempotency-Key"),
-                {},
+                _idempotency_key(body),
+                body,
             )
             if not is_new:
                 replay = (record.response_status, record.response_body)

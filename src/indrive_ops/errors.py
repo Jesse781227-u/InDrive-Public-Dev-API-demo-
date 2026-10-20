@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Any
 
 from flask import current_app, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,21 +14,32 @@ class ApiError(Exception):
     error_type: str = "api_error"
     field: str | None = None
     retry_after: int | None = None
+    title: str | None = None
+    details: list[dict[str, Any]] | None = None
 
 
 def register_error_handlers(app) -> None:
     @app.errorhandler(ApiError)
     def handle_api_error(error: ApiError):
-        payload = {
-            "error": {
-                "type": error.error_type,
-                "code": error.code,
-                "message": error.message,
-                "request_id": request.environ.get("request_id"),
-            }
+        """Return the error envelope.
+
+        inDrive's API guideline requires a ``meta`` object carrying the HTTP
+        status as ``code``, a stable machine-readable ``reason``, a
+        user-visible ``message`` and ``title``, a ``debug_id`` that ties the
+        failure to the logs, and optional per-field ``details``.
+        """
+        meta: dict[str, Any] = {
+            "code": error.status,
+            "reason": error.code,
+            "message": error.message,
+            "title": error.title or error.message,
+            "debug_id": request.environ.get("request_id"),
         }
         if error.field is not None:
-            payload["error"]["field"] = error.field
+            meta["details"] = [{"message": error.message, "fields": [error.field]}]
+        elif error.details:
+            meta["details"] = error.details
+        payload = {"meta": meta}
         response = jsonify(payload)
         if error.retry_after is not None:
             response.headers["Retry-After"] = str(error.retry_after)
@@ -42,9 +54,9 @@ def register_error_handlers(app) -> None:
         }
         code, error_type = known_errors.get(status, ("internal_error", "api_error"))
         payload = {
-            "error": {
-                "type": error_type,
-                "code": code,
+            "meta": {
+                "code": status,
+                "reason": code,
                 "message": "The requested resource could not be found."
                 if status == 404
                 else (
@@ -52,7 +64,8 @@ def register_error_handlers(app) -> None:
                     if status == 405
                     else "An unexpected error occurred."
                 ),
-                "request_id": request.environ.get("request_id"),
+                "title": "Request failed",
+                "debug_id": request.environ.get("request_id"),
             }
         }
         response = jsonify(payload)
@@ -69,11 +82,12 @@ def register_error_handlers(app) -> None:
     def handle_database_error(error: SQLAlchemyError):
         current_app.logger.exception("Database operation failed")
         payload = {
-            "error": {
-                "type": "api_error",
-                "code": "database_unavailable",
+            "meta": {
+                "code": 503,
+                "reason": "database_unavailable",
                 "message": "The database operation could not be completed.",
-                "request_id": request.environ.get("request_id"),
+                "title": "Service unavailable",
+                "debug_id": request.environ.get("request_id"),
             }
         }
         return jsonify(payload), 503
@@ -82,11 +96,12 @@ def register_error_handlers(app) -> None:
     def handle_unexpected_error(error: Exception):
         current_app.logger.exception("Unhandled API error")
         payload = {
-            "error": {
-                "type": "api_error",
-                "code": "internal_error",
+            "meta": {
+                "code": 500,
+                "reason": "internal_error",
                 "message": "An unexpected error occurred.",
-                "request_id": request.environ.get("request_id"),
+                "title": "Internal error",
+                "debug_id": request.environ.get("request_id"),
             }
         }
         return jsonify(payload), 500

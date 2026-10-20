@@ -21,7 +21,7 @@ class DeliveryStatus(StrEnum):
 
 class DeliveryActor(StrEnum):
     APP = "app"
-    SANDBOX_WORKER = "sandbox_worker"
+    LOCAL_WORKER = "local_worker"
     SYSTEM = "system"
 
 
@@ -95,5 +95,5 @@ def validate_delivery_transition(
             )
         return
 
-    if actor != DeliveryActor.SANDBOX_WORKER or (current, target) not in _TRANSITIONS:
+    if actor != DeliveryActor.LOCAL_WORKER or (current, target) not in _TRANSITIONS:
         raise InvalidDeliveryTransition("Delivery transition is not allowed.")

@@ -157,7 +157,7 @@ class RideEstimate(Base):
             "booking_mode IN ('on_demand', 'scheduled', 'flexible_date')",
             name="ck_ride_estimate_mode",
         ),
-        CheckConstraint("fare_minimum <= fare_maximum", name="ck_ride_estimate_fare"),
+        CheckConstraint("recommended_fare_minor > 0", name="ck_ride_estimate_fare"),
         Index("ix_ride_estimates_tenant_created", "application_id", "environment", "created_at"),
     )
 
@@ -178,11 +178,10 @@ class RideEstimate(Base):
     stops: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
     distance_meters: Mapped[int | None] = mapped_column(Integer)
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
-    fare_minimum: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recommended_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
-    pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
-    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
+    fare_source: Mapped[str] = mapped_column(String(32), nullable=False, default="local_fare_table")
+    fare_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
     routing_source_version: Mapped[str | None] = mapped_column(String(80))
     policy_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -206,7 +205,7 @@ class DeliveryQuote(Base):
             ["products.id", "products.environment"],
             ondelete="RESTRICT",
         ),
-        CheckConstraint("fare_minimum <= fare_maximum", name="ck_delivery_quote_fare"),
+        CheckConstraint("recommended_fare_minor > 0", name="ck_delivery_quote_fare"),
         Index("ix_delivery_quotes_tenant_created", "application_id", "environment", "created_at"),
     )
 
@@ -221,11 +220,10 @@ class DeliveryQuote(Base):
     package: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     distance_meters: Mapped[int | None] = mapped_column(Integer)
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
-    fare_minimum: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recommended_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
-    pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
-    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
+    fare_source: Mapped[str] = mapped_column(String(32), nullable=False, default="local_fare_table")
+    fare_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
     routing_source_version: Mapped[str | None] = mapped_column(String(80))
     policy_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -256,21 +254,22 @@ class Ride(Base):
         ),
         CheckConstraint(
             "(booking_mode = 'on_demand' AND status IN "
-            "('REQUESTED', 'SEARCHING', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', "
-            "'DRIVER_ARRIVED', 'TRIP_STARTED', 'COMPLETED', 'CANCELLED', "
+            "('REQUESTED', 'OFFERED', 'COUNTERED', 'SEARCHING', 'DRIVER_ASSIGNED', "
+            "'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED', 'COMPLETED', 'CANCELLED', "
             "'NO_DRIVERS_AVAILABLE', 'FAILED')) OR "
             "(booking_mode = 'scheduled' AND status IN "
-            "('SCHEDULED', 'DISPATCH_WINDOW_OPEN', 'SEARCHING', 'DRIVER_ASSIGNED', "
-            "'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED', 'COMPLETED', "
-            "'CANCELLED', 'NO_DRIVERS_AVAILABLE', 'FAILED')) OR "
+            "('SCHEDULED', 'DISPATCH_WINDOW_OPEN', 'OFFERED', 'COUNTERED', 'SEARCHING', "
+            "'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED', "
+            "'COMPLETED', 'CANCELLED', 'NO_DRIVERS_AVAILABLE', 'FAILED')) OR "
             "(booking_mode = 'flexible_date' AND status IN "
             "('FLEXIBLE_BOOKING_OPEN', 'FLEXIBLE_TIME_SELECTED', 'SCHEDULED', "
-            "'DISPATCH_WINDOW_OPEN', 'SEARCHING', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', "
-            "'DRIVER_ARRIVED', 'TRIP_STARTED', 'COMPLETED', 'CANCELLED', 'EXPIRED', "
-            "'NO_DRIVERS_AVAILABLE', 'FAILED'))",
+            "'DISPATCH_WINDOW_OPEN', 'OFFERED', 'COUNTERED', 'SEARCHING', "
+            "'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'DRIVER_ARRIVED', 'TRIP_STARTED', "
+            "'COMPLETED', 'CANCELLED', 'EXPIRED', 'NO_DRIVERS_AVAILABLE', 'FAILED'))",
             name="ck_ride_mode_status",
         ),
-        CheckConstraint("fare_minimum <= fare_maximum", name="ck_ride_fare"),
+        CheckConstraint("recommended_fare_minor > 0", name="ck_ride_fare"),
+        CheckConstraint("offered_fare_minor >= recommended_fare_minor", name="ck_ride_offered_fare"),
         Index("ix_rides_tenant_created", "application_id", "environment", "created_at"),
         Index("ix_rides_tenant_status", "application_id", "environment", "status"),
     )
@@ -301,11 +300,12 @@ class Ride(Base):
     booked_local_date: Mapped[date | None] = mapped_column(Date)
     timezone_name: Mapped[str | None] = mapped_column(String(80))
     booking_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    fare_minimum: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recommended_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    offered_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    agreed_fare_minor: Mapped[int | None] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
-    pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
-    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
+    fare_source: Mapped[str] = mapped_column(String(32), nullable=False, default="local_fare_table")
+    fare_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
     routing_source_version: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -355,6 +355,52 @@ class Driver(Base):
         String(24), nullable=False, default="operator_provided", server_default=text("'operator_provided'")
     )
     is_test_fixture: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+
+
+class RideOffer(Base):
+    """A driver's response to a rider's fare offer.
+
+    inDrive's fare model is peer to peer: the rider proposes a fare and
+    drivers accept it, counter it, or decline. A counter-offer is a distinct
+    priced response from a distinct driver, so it is a first-class record
+    rather than a field on the ride.
+    """
+
+    __tablename__ = "ride_offers"
+    __table_args__ = (
+        UniqueConstraint("public_id", name="uq_ride_offer_public"),
+        UniqueConstraint("ride_id", "external_offer_id", name="uq_ride_offer_external"),
+        UniqueConstraint("id", "application_id", "environment", name="uq_ride_offer_tenant"),
+        ForeignKeyConstraint(
+            ["ride_id", "application_id", "environment"],
+            ["rides.id", "rides.application_id", "rides.environment"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'declined', 'expired')",
+            name="ck_ride_offer_status",
+        ),
+        CheckConstraint("offered_fare_minor > 0", name="ck_ride_offer_fare"),
+        Index("ix_ride_offers_ride", "ride_id", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    public_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ride_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    external_offer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    driver_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    driver_rating: Mapped[float | None] = mapped_column(Numeric(3, 2))
+    vehicle_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    offered_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    arrival_estimate_seconds: Mapped[int | None] = mapped_column(Integer)
+    distance_meters: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="indrive")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class RideDriverAssignment(Base):
@@ -524,11 +570,12 @@ class Delivery(Base):
     package: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     pickup_note: Mapped[str | None] = mapped_column(Text)
     dropoff_note: Mapped[str | None] = mapped_column(Text)
-    fare_minimum: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    recommended_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    offered_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    agreed_fare_minor: Mapped[int | None] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
-    pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
-    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
+    fare_source: Mapped[str] = mapped_column(String(32), nullable=False, default="local_fare_table")
+    fare_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
     routing_source_version: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

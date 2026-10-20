@@ -1,13 +1,13 @@
 """Contracts for the downstream services this API depends on.
 
 Every downstream system is reached through a provider adapter. The API never
-calls Bolt directly from a request handler: request handlers resolve a
+calls inDrive directly from a request handler: request handlers resolve a
 *contract*, and the worker resolves the contract through an adapter.
 
-The contracts below are the seam that the approved Bolt integration will
+The contracts below are the seam that the approved inDrive integration will
 occupy. The field names are this repository's own proposal; they are not an
-approved Bolt API contract and must be replaced with the field-level contract
-agreed in `docs/bolt-integration-contract.md` before any live traffic is
+approved inDrive API contract and must be replaced with the field-level contract
+agreed in `docs/indrive-integration-contract.md` before any live traffic is
 served.
 """
 
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
-from bolt_sandbox.errors import ApiError
+from indrive_ops.errors import ApiError
 
 PROVIDER_CONTRACT_VERSION = "0.1-draft"
 
@@ -96,11 +96,37 @@ class ServiceProduct:
 
 @dataclass(frozen=True)
 class FareEstimate:
-    minimum_minor: int
-    maximum_minor: int
+    """The recommended minimum bidding fare for a route.
+
+    inDrive's fare model is peer to peer: the platform publishes a recommended
+    minimum fare and the rider proposes what to pay. There is no fixed price
+    and therefore no price range - the rider may offer the recommended
+    amount or more.
+    """
+
+    recommended_minor: int
     currency: str
     source: str
     source_version: str
+
+
+@dataclass(frozen=True)
+class DriverOffer:
+    """A driver's response to a rider's fare offer.
+
+    A driver may accept the rider's fare, propose a different one, or
+    decline. A proposal is a distinct priced response from a distinct driver,
+    so it is carried as its own record.
+    """
+
+    external_offer_id: str
+    driver_label: str
+    offered_fare_minor: int
+    currency: str
+    driver_rating: float | None = None
+    vehicle_summary: dict[str, Any] = field(default_factory=dict)
+    arrival_estimate_seconds: int | None = None
+    distance_meters: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +156,8 @@ class BookingRequest:
     idempotency_key: str
     product_external_id: str
     booking_mode: str
+    offered_fare_minor: int
+    currency: str
     pickup: dict[str, Any]
     dropoff: dict[str, Any]
     stops: list[dict[str, Any]]
@@ -153,6 +181,8 @@ class BookingReceipt:
     provider_status: str = ""
     driver: dict[str, Any] | None = None
     received_at: datetime | None = None
+    offers: list[DriverOffer] = field(default_factory=list)
+    agreed_fare_minor: int | None = None
 
 
 @runtime_checkable

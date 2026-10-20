@@ -28,16 +28,17 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from bolt_sandbox.auth import Principal
-from bolt_sandbox.crypto import decrypt
-from bolt_sandbox.db import (
+from indrive_ops.auth import Principal
+from indrive_ops.crypto import decrypt
+from indrive_ops.db import (
     Driver,
     GuestAction,
     ProviderCallOutcome,
     Ride,
     RideDriverAssignment,
+    RideOffer,
 )
-from bolt_sandbox.providers.base import (
+from indrive_ops.providers.base import (
     BookingReceipt,
     BookingRequest,
     NotificationRequest,
@@ -45,10 +46,10 @@ from bolt_sandbox.providers.base import (
     ProviderOutcomeUncertain,
     ProviderUnavailable,
 )
-from bolt_sandbox.providers.registry import ProviderBundle
-from bolt_sandbox.repository import schedule_job
-from bolt_sandbox.ride_states import RideActor, RideStatus
-from bolt_sandbox.ride_transitions import (
+from indrive_ops.providers.registry import ProviderBundle
+from indrive_ops.repository import new_public_id, schedule_job
+from indrive_ops.ride_states import RideActor, RideStatus
+from indrive_ops.ride_transitions import (
     now,
     transition_ride_or_raise,
 )
@@ -58,6 +59,8 @@ logger = logging.getLogger(__name__)
 PROVIDER_STATUS_MAP: dict[str, RideStatus] = {
     "searching": RideStatus.SEARCHING,
     "dispatch_window_open": RideStatus.DISPATCH_WINDOW_OPEN,
+    "offered": RideStatus.OFFERED,
+    "countered": RideStatus.COUNTERED,
     "driver_assigned": RideStatus.DRIVER_ASSIGNED,
     "driver_arriving": RideStatus.DRIVER_ARRIVING,
     "driver_arrived": RideStatus.DRIVER_ARRIVED,
@@ -68,12 +71,14 @@ PROVIDER_STATUS_MAP: dict[str, RideStatus] = {
     "failed": RideStatus.FAILED,
 }
 
-# The order the ride passes through while the provider is driving it. The
-# provider is authoritative, so when it reports a state further along the
+# The order the ride passes through while the platform is driving it. The
+# platform is authoritative, so when it reports a state further along the
 # chain the local record is advanced through the intermediate states rather
 # than being left behind.
 PROVIDER_STATUS_CHAIN = (
     RideStatus.SEARCHING,
+    RideStatus.OFFERED,
+    RideStatus.COUNTERED,
     RideStatus.DRIVER_ASSIGNED,
     RideStatus.DRIVER_ARRIVING,
     RideStatus.DRIVER_ARRIVED,
@@ -109,7 +114,7 @@ def _load_ride(session: Session, ride_public_id: str, application_id: Any, envir
 
 
 def _build_request(session: Session, ride: Ride, idempotency_key: str) -> BookingRequest:
-    from bolt_sandbox.db import Product
+    from indrive_ops.db import Product
 
     product_row = session.get(Product, ride.product_id)
     product_external_id = product_row.public_id if product_row is not None else ""
@@ -122,6 +127,8 @@ def _build_request(session: Session, ride: Ride, idempotency_key: str) -> Bookin
         idempotency_key=idempotency_key,
         product_external_id=product_external_id,
         booking_mode=ride.booking_mode,
+        offered_fare_minor=ride.offered_fare_minor,
+        currency=ride.currency,
         pickup=dict(ride.pickup or {}),
         dropoff=dict(ride.dropoff or {}),
         stops=list(ride.stops or []),
@@ -353,6 +360,9 @@ def reconcile_booking(
 
 def _apply_provider_status(session: Session, ride: Ride, receipt: BookingReceipt) -> None:
     """Move the local ride to the state the downstream system reports."""
+    _record_offers(session, ride, receipt)
+    if receipt.agreed_fare_minor is not None:
+        ride.agreed_fare_minor = receipt.agreed_fare_minor
     provider_status = (receipt.provider_status or receipt.status or "").strip().lower()
     target = PROVIDER_STATUS_MAP.get(provider_status)
     if target is None:
@@ -375,6 +385,42 @@ def _apply_provider_status(session: Session, ride: Ride, receipt: BookingReceipt
         )
         if applied and target == RideStatus.CANCELLED:
             _revoke_guest_actions(session, ride)
+
+
+def _record_offers(session: Session, ride: Ride, receipt: BookingReceipt) -> None:
+    """Persist the drivers' responses to the rider's fare offer."""
+    for offer in receipt.offers:
+        existing = session.scalar(
+            select(RideOffer).where(
+                RideOffer.ride_id == ride.id,
+                RideOffer.external_offer_id == offer.external_offer_id,
+            )
+        )
+        if existing is not None:
+            existing.offered_fare_minor = offer.offered_fare_minor
+            existing.driver_rating = offer.driver_rating
+            existing.vehicle_summary = offer.vehicle_summary or {}
+            existing.arrival_estimate_seconds = offer.arrival_estimate_seconds
+            existing.distance_meters = offer.distance_meters
+            continue
+        session.add(
+            RideOffer(
+                public_id=new_public_id("offr"),
+                ride_id=ride.id,
+                application_id=ride.application_id,
+                environment=ride.environment,
+                external_offer_id=offer.external_offer_id,
+                driver_label=offer.driver_label[:80],
+                driver_rating=offer.driver_rating,
+                vehicle_summary=offer.vehicle_summary or {},
+                offered_fare_minor=offer.offered_fare_minor,
+                currency=offer.currency,
+                arrival_estimate_seconds=offer.arrival_estimate_seconds,
+                distance_meters=offer.distance_meters,
+                status="pending",
+                source=receipt.source,
+            )
+        )
 
 
 def _advance_along_chain(

@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from bolt_sandbox.config import ConfigurationError
-from bolt_sandbox.db import Product
-from bolt_sandbox.providers.base import (
+from indrive_ops.config import ConfigurationError
+from indrive_ops.db import Product
+from indrive_ops.providers.base import (
     BookingReceipt,
     BookingRequest,
     FareEstimate,
@@ -19,12 +19,12 @@ from bolt_sandbox.providers.base import (
     RouteEstimate,
     ServiceProduct,
 )
-from bolt_sandbox.providers.bolt import BoltRideProvider
-from bolt_sandbox.providers.sandbox import (
-    SandboxBookingProvider,
-    SandboxCatalogueProvider,
-    SandboxNotificationProvider,
-    SandboxPricingProvider,
+from indrive_ops.providers.indrive import InDriveRideProvider
+from indrive_ops.providers.local import (
+    LocalBookingProvider,
+    LocalCatalogueProvider,
+    LocalNotificationProvider,
+    LocalPricingProvider,
 )
 
 __all__ = [
@@ -68,55 +68,56 @@ class ProviderBundle:
 def build_providers(config: Mapping[str, Any]) -> ProviderBundle:
     """Build the adapter bundle for a deployment.
 
-    The selection is explicit. There is no implicit fallback from a Bolt
-    adapter to the local sandbox adapter: a deployment that selects the Bolt
+    The selection is explicit. There is no implicit fallback from an inDrive
+    adapter to the local adapter: a deployment that selects the inDrive
     provider without a complete configuration fails to start.
     """
-    name = str(config.get("RIDE_PROVIDER", "sandbox"))
-    if name == "sandbox":
+    name = str(config.get("RIDE_PROVIDER", "local"))
+    if name == "local":
         return ProviderBundle(
-            name="sandbox",
-            pricing=SandboxPricingProvider(),
-            catalogue=SandboxCatalogueProvider(),
-            booking=SandboxBookingProvider(),
-            notifications=SandboxNotificationProvider(),
+            name="local",
+            pricing=LocalPricingProvider(),
+            catalogue=LocalCatalogueProvider(),
+            booking=LocalBookingProvider(),
+            notifications=LocalNotificationProvider(),
         )
-    if name == "bolt":
-        base_url = str(config.get("BOLT_API_BASE_URL", "")).strip()
-        token = str(config.get("BOLT_API_TOKEN", "")).strip()
+    if name == "indrive":
+        base_url = str(config.get("INDRIVE_API_BASE_URL", "")).strip()
+        token = str(config.get("INDRIVE_API_TOKEN", "")).strip()
         if not base_url or not token:
             raise ConfigurationError(
-                "RIDE_PROVIDER=bolt requires BOLT_API_BASE_URL and BOLT_API_TOKEN."
+                "RIDE_PROVIDER=indrive requires INDRIVE_API_BASE_URL and INDRIVE_API_TOKEN."
             )
-        provider = BoltRideProvider(
+        provider = InDriveRideProvider(
             base_url=base_url,
             token=token,
-            timeout_seconds=float(config.get("BOLT_API_TIMEOUT_SECONDS", 5)),
-            verify_tls=bool(config.get("BOLT_API_VERIFY_TLS", True)),
+            timeout_seconds=float(config.get("INDRIVE_API_TIMEOUT_SECONDS", 5)),
+            verify_tls=bool(config.get("INDRIVE_API_VERIFY_TLS", True)),
+            partner_name=str(config.get("INDRIVE_PARTNER_NAME", "")).strip(),
         )
         return ProviderBundle(
-            name="bolt",
+            name="indrive",
             pricing=provider,
             catalogue=provider,
             booking=provider,
             notifications=provider,
         )
     raise ConfigurationError(
-        f"RIDE_PROVIDER must be 'sandbox' or 'bolt', not {name!r}."
+        f"RIDE_PROVIDER must be 'local' or 'indrive', not {name!r}."
     )
 
 
 def service_product_from_row(product: Product) -> ServiceProduct:
     """Project a locally configured product into the provider contract."""
     capabilities = product.capabilities if isinstance(product.capabilities, dict) else {}
-    pricebook = capabilities.get("pricebook")
+    fare_table = capabilities.get("fare_table")
     source_version = "unversioned"
-    if isinstance(pricebook, dict):
-        version = pricebook.get("version")
+    if isinstance(fare_table, dict):
+        version = fare_table.get("version")
         if isinstance(version, str) and version:
             source_version = version
     if source_version == "unversioned":
-        version = capabilities.get("pricebook_version")
+        version = capabilities.get("fare_table_version")
         if isinstance(version, str) and version:
             source_version = version
     return ServiceProduct(

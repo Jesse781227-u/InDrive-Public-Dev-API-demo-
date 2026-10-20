@@ -6,7 +6,7 @@ the booking contract through the booking adapter. This keeps every downstream
 call retry-safe and outside database transactions.
 """
 
-from bolt_sandbox.providers.base import (
+from indrive_ops.providers.base import (
     BookingReceipt,
     BookingRequest,
     FareEstimate,
@@ -20,7 +20,7 @@ from bolt_sandbox.providers.base import (
     RouteEstimate,
     ServiceProduct,
 )
-from bolt_sandbox.providers.registry import (
+from indrive_ops.providers.registry import (
     ProviderBundle,
     build_providers,
     service_product_from_row,

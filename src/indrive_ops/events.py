@@ -12,7 +12,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from bolt_sandbox.db import Event
+from indrive_ops.db import Event
 
 API_VERSION = "v1"
 

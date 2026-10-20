@@ -22,7 +22,7 @@ def upgrade():
 
     # --- Provenance of the price and the route -----------------------------
     for table in ("ride_estimates", "delivery_quotes", "rides", "deliveries"):
-        op.add_column(table, sa.Column("pricing_source_version", sa.String(length=80), nullable=True))
+        op.add_column(table, sa.Column("fare_source_version", sa.String(length=80), nullable=True))
         op.add_column(table, sa.Column("routing_source_version", sa.String(length=80), nullable=True))
 
     # --- Downstream booking reconciliation ---------------------------------
@@ -58,10 +58,10 @@ def upgrade():
     )
     op.add_column("rides", sa.Column("booking_last_reconciled_at", sa.DateTime(timezone=True), nullable=True))
 
-    # --- Align the ride notes with the Bolt Ride Booker vocabulary ----------
-    # The public Ride Booker workflow distinguishes a note for the driver from
-    # an expense note that is reported back to the company. `pickup_note` is
-    # renamed to `driver_note` and `expense_note` is added.
+    # --- Align the ride notes with the platform vocabulary ------------------
+    # The ride workflow distinguishes a note for the driver from an expense
+    # note that is reported back to the company. `pickup_note` is renamed to
+    # `driver_note` and `expense_note` is added.
     op.alter_column("rides", "pickup_note", new_column_name="driver_note")
     op.add_column("rides", sa.Column("expense_note", sa.Text(), nullable=True))
 
@@ -320,4 +320,4 @@ def downgrade():
 
     for table in ("ride_estimates", "delivery_quotes", "rides", "deliveries"):
         op.drop_column(table, "routing_source_version")
-        op.drop_column(table, "pricing_source_version")
+        op.drop_column(table, "fare_source_version")

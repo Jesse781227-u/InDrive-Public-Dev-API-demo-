@@ -23,7 +23,7 @@ import socket
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from bolt_sandbox.errors import ApiError
+from indrive_ops.errors import ApiError
 
 _ALLOWED_SCHEMES = {"https"}
 _ALLOWED_PORTS = {443}

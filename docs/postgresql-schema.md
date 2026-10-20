@@ -188,6 +188,47 @@ Test notification record (reference only): `id UUID PK`; `public_id TEXT NOT NUL
 
 The definitions in this section now match the implemented ORM and the migration `b8f2c4d6a1e3`. Two differences from the text below are worth calling out: `events` stores its exact wire bytes in `body_bytes` (the signed payload) alongside `api_version`, and the `webhook_deliveries` row carries `resource_id` and `sequence` so that per-endpoint, per-resource ordering can be enforced without a join.
 
+### 3.8 The peer-to-peer fare model and driver offers
+
+Migration `c4e7b9a2d5f1` replaces the fixed price range with inDrive's
+negotiated fare, and adds the table that makes a counter-offer a first-class
+record.
+
+**Fare columns.** `ride_estimates` and `delivery_quotes` carry a single
+`recommended_fare_minor` — the recommended minimum bidding fare for the route.
+`rides` and `deliveries` carry three:
+
+| Column | Meaning |
+| --- | --- |
+| `recommended_fare_minor` | The platform's recommended minimum for the route. Never below zero. |
+| `offered_fare_minor` | What the requester proposed. Checked `>= recommended_fare_minor`. |
+| `agreed_fare_minor` | What was agreed, once a driver accepted the offer or the requester accepted a counter-offer. Nullable until then. |
+
+`fare_source` and `fare_source_version` name where the recommendation came
+from. The `fare_minimum`/`fare_maximum` columns are gone: a peer-to-peer fare
+has a floor, not a range.
+
+#### `ride_offers`
+
+One row per driver response to a requester's offer.
+
+`id UUID PK`; `public_id TEXT NOT NULL UNIQUE` (`offr_`); `ride_id UUID NOT NULL`;
+tenant/environment; `external_offer_id TEXT NOT NULL` (the platform's offer
+identifier); `driver_label TEXT NOT NULL`; `driver_rating NUMERIC(3,2) NULL`;
+`vehicle_summary JSONB NOT NULL DEFAULT '{}'`; `offered_fare_minor BIGINT NOT NULL
+CHECK > 0`; `currency CHAR(3) NOT NULL`; `arrival_estimate_seconds INTEGER NULL`;
+`distance_meters INTEGER NULL`; `status TEXT CHECK IN ('pending','accepted',
+'declined','expired')`; `source TEXT NOT NULL`; created/updated timestamps.
+Composite tenant-aware FK to the ride; unique `(ride_id, external_offer_id)` so
+a platform re-report of the same offer updates rather than duplicates; index
+`(ride_id, status, created_at)`.
+
+The accepted offer is the one whose `agreed_fare_minor` the ride carries.
+Declined and expired offers are kept, because the price that was refused is
+part of the record of the transaction.
+
+### 3.9 Webhooks, event feed, and durable work
+
 #### `webhook_endpoints` and `webhook_secrets`
 
 Endpoint: `id UUID PK`; `public_id TEXT NOT NULL UNIQUE` (`whk_`); tenant/environment; `url TEXT NOT NULL`; `description TEXT NULL`; `event_types TEXT[] NOT NULL`; `enabled BOOLEAN NOT NULL`; `current_secret_version_id UUID NULL`; created/updated/disabled timestamps. Composite tenant FK; unique `(id, application_id, environment)`; app list index. Validate HTTPS, DNS/IP public routability and revalidate at delivery; block redirects/private addresses.
@@ -277,11 +318,11 @@ Deletion never cascades into ride, delivery, transition, or webhook history. The
 
 ### 6.3 Still unresolved
 
-Backup retention, replica and archive handling, regional data residency, key custody for the encryption keys, and the operator access policy for passenger data are deployment decisions that have not been made. They are listed in [`bolt-integration-contract.md`](bolt-integration-contract.md) §6 and §7.
+Backup retention, replica and archive handling, regional data residency, key custody for the encryption keys, and the operator access policy for passenger data are deployment decisions that have not been made. They are listed in [`indrive-integration-contract.md`](indrive-integration-contract.md) §6 and §7.
 
 ## 7. Open assumptions
 
-- The catalogue, pricing, availability, booking, and messaging adapters are implemented against the **proposed** contract in [`bolt-integration-contract.md`](bolt-integration-contract.md). No Bolt system is connected and no contract has been approved.
+- The catalogue, pricing, availability, booking, and messaging adapters are implemented against the **proposed** contract in [`indrive-integration-contract.md`](indrive-integration-contract.md). No inDrive system is connected and no contract has been approved.
 - Demo product pricebooks are fixed `test_fixture` amounts. Runtime quotes carry the price and route source and version; a request without a valid pricebook configuration fails with `pricing_unconfigured`.
 - The worker handles flexible-booking scheduling and expiry, downstream booking submission and reconciliation, webhook delivery, and retention. All delivery requests remain pending until a future authorized courier workflow exists.
 - Device-reported location requires an enrolled device, OS/browser permission, HTTPS except localhost, an explicit device action, and an authorized ride assignment. Browser/OS geolocation may use GPS, Wi-Fi, or other sources; the server trusts the submitted values and does not verify device or sensor integrity. Device observation and server receipt times are persisted separately.

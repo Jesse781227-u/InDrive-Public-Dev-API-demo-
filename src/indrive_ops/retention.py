@@ -32,7 +32,7 @@ from typing import Any, Mapping
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from bolt_sandbox.db import (
+from indrive_ops.db import (
     Event,
     GuestAction,
     IdempotencyRecord,

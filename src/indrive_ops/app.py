@@ -16,10 +16,10 @@ from sqlalchemy import case, create_engine, event, func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from bolt_sandbox.auth import credential_digest
-from bolt_sandbox.config import Config, validate_configuration
-from bolt_sandbox.driver_devices import enroll_device_for_ride
-from bolt_sandbox.db import (
+from indrive_ops.auth import credential_digest
+from indrive_ops.config import Config, validate_configuration
+from indrive_ops.driver_devices import enroll_device_for_ride
+from indrive_ops.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -36,8 +36,8 @@ from bolt_sandbox.db import (
     WebhookDelivery,
     utcnow,
 )
-from bolt_sandbox.errors import register_error_handlers
-from bolt_sandbox.providers import build_providers
+from indrive_ops.errors import register_error_handlers
+from indrive_ops.providers import build_providers
 from sqlalchemy.orm import Session
 
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -317,7 +317,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
         alembic_config.set_main_option("sqlalchemy.url", app.config["DATABASE_URL"])
         command.upgrade(alembic_config, "head")
 
-    @app.cli.command("sandbox-create-demo")
+    @app.cli.command("create-demo")
     @with_appcontext
     def sandbox_create_demo():
         """Create a local demo application, products, scopes, and one-time API key."""
@@ -383,13 +383,12 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
                         capabilities={
                             "booking_modes": ["on_demand", "scheduled", "flexible_date"],
                             "stops_supported": True,
-                            "vehicle_classes": ["bolt", "bolt_xl"],
-                            "pricebook": {
-                                "minimum_minor": 500,
-                                "maximum_minor": 650,
+                            "vehicle_classes": ["comfort", "xl"],
+                            "fare_table": {
+                                "recommended_minor": 500,
                                 "source": "test_fixture",
                             },
-                            "synthetic_policy": {
+                            "booking_policy": {
                                 "quote_ttl_seconds": 300,
                                 "min_schedule_lead_minutes": 30,
                                 "max_schedule_days": 90,
@@ -412,12 +411,11 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
                                 "height": 500,
                                 "weight_grams": 20000,
                             },
-                            "pricebook": {
-                                "minimum_minor": 600,
-                                "maximum_minor": 750,
+                            "fare_table": {
+                                "recommended_minor": 600,
                                 "source": "test_fixture",
                             },
-                            "synthetic_policy": {"quote_ttl_seconds": 300},
+                            "booking_policy": {"quote_ttl_seconds": 300},
                         },
                     ),
                 ]
@@ -470,7 +468,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def worker_once():
         """Process one due lifecycle job."""
-        from bolt_sandbox.worker import process_one
+        from indrive_ops.worker import process_one
 
         click.echo("processed" if process_one(engine, app.extensions["providers"]) else "idle")
 
@@ -479,7 +477,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def worker_command(poll_interval: float):
         """Run the durable lifecycle worker until interrupted."""
-        from bolt_sandbox.worker import run_worker
+        from indrive_ops.worker import run_worker
 
         run_worker(
             engine,
@@ -492,7 +490,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def retention_run():
         """Apply the retention and deletion policies and report the result."""
-        from bolt_sandbox.worker import run_retention_for_all_environments
+        from indrive_ops.worker import run_retention_for_all_environments
 
         results = run_retention_for_all_environments(engine)
         if not results:
@@ -514,7 +512,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
         click.echo(f"external messaging: {providers.notifications_are_external}")
         click.echo(f"delivery surface enabled: {app.config['DELIVERY_SURFACE_ENABLED']}")
 
-    from bolt_sandbox.api import api
+    from indrive_ops.api import api
 
     app.register_blueprint(api)
     register_error_handlers(app)

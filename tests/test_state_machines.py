@@ -1,6 +1,6 @@
 import unittest
 
-from bolt_sandbox.delivery_states import (
+from indrive_ops.delivery_states import (
     TERMINAL_DELIVERY_STATUSES,
     DeliveryActor,
     DeliveryStatus,
@@ -8,7 +8,7 @@ from bolt_sandbox.delivery_states import (
     initial_delivery_status,
     validate_delivery_transition,
 )
-from bolt_sandbox.ride_states import (
+from indrive_ops.ride_states import (
     TERMINAL_RIDE_STATUSES,
     RideActor,
     RideMode,
@@ -166,8 +166,8 @@ class RideTransitionTests(unittest.TestCase):
         invalid_cases = (
             (RideMode.ON_DEMAND, RideStatus.SCHEDULED, RideStatus.CANCELLED, RideActor.APP),
             (RideMode.ON_DEMAND, RideStatus.REQUESTED, RideStatus.EXPIRED, RideActor.SCHEDULER),
-            (RideMode.SCHEDULED, RideStatus.REQUESTED, RideStatus.SEARCHING, RideActor.SANDBOX_WORKER),
-            (RideMode.FLEXIBLE_DATE, RideStatus.REQUESTED, RideStatus.SEARCHING, RideActor.SANDBOX_WORKER),
+            (RideMode.SCHEDULED, RideStatus.REQUESTED, RideStatus.SEARCHING, RideActor.LOCAL_WORKER),
+            (RideMode.FLEXIBLE_DATE, RideStatus.REQUESTED, RideStatus.SEARCHING, RideActor.LOCAL_WORKER),
             (RideMode.ON_DEMAND, RideStatus.FLEXIBLE_BOOKING_OPEN, RideStatus.CANCELLED, RideActor.APP),
             (RideMode.SCHEDULED, RideStatus.SCHEDULED, RideStatus.FLEXIBLE_TIME_SELECTED, RideActor.APP),
         )
@@ -221,13 +221,13 @@ class DeliveryTransitionTests(unittest.TestCase):
             (DeliveryStatus.AWAITING_RECIPIENT, DeliveryStatus.DELIVERED),
         )
         for current, target in edges:
-            validate_delivery_transition(current, target, DeliveryActor.SANDBOX_WORKER)
+            validate_delivery_transition(current, target, DeliveryActor.LOCAL_WORKER)
 
     def test_failed_handoff_is_terminal(self):
         validate_delivery_transition(
             DeliveryStatus.AWAITING_RECIPIENT,
             DeliveryStatus.DELIVERY_FAILED,
-            DeliveryActor.SANDBOX_WORKER,
+            DeliveryActor.LOCAL_WORKER,
         )
         self.assertIn(DeliveryStatus.DELIVERY_FAILED, TERMINAL_DELIVERY_STATUSES)
 

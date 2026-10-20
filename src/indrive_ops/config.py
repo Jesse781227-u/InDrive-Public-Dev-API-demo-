@@ -49,7 +49,7 @@ def env_float(name: str, default: float) -> float:
 class Config:
     DATABASE_URL = os.getenv(
         "DATABASE_URL",
-        "postgresql+psycopg://localhost:5432/ride_sandbox",
+        "postgresql+psycopg://localhost:5432/ride_ops",
     )
     REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     ENVIRONMENT = os.getenv("APP_ENVIRONMENT", "test")
@@ -65,21 +65,21 @@ class Config:
     TESTING = False
 
     # --- First-release surface -------------------------------------------------
-    # The first Bolt release covers the Ride Booker guest-ride workflow only. The
+    # The first inDrive release covers the Ride Booker guest-ride workflow only. The
     # parcel-delivery surface is deferred, not removed: set this to false to take
     # delivery routes and delivery products out of service for a deployment.
     DELIVERY_SURFACE_ENABLED = env_flag("DELIVERY_SURFACE_ENABLED", True)
 
-    # --- Downstream Bolt service adapters --------------------------------------
-    # "sandbox" keeps the operator-configured fixture behaviour. "bolt" routes
-    # catalogue, pricing, availability and booking through an approved Bolt
-    # service. There is no other mode and no implicit fallback: if "bolt" is
+    # --- Downstream inDrive service adapters --------------------------------------
+    # "local" keeps the operator-configured fixture behaviour. "indrive" routes
+    # catalogue, pricing, availability and booking through an approved inDrive
+    # service. There is no other mode and no implicit fallback: if "indrive" is
     # selected but its configuration is incomplete, startup fails closed.
-    RIDE_PROVIDER = os.getenv("RIDE_PROVIDER", "sandbox")
-    BOLT_API_BASE_URL = os.getenv("BOLT_API_BASE_URL", "")
-    BOLT_API_TOKEN = os.getenv("BOLT_API_TOKEN", "")
-    BOLT_API_TIMEOUT_SECONDS = env_float("BOLT_API_TIMEOUT_SECONDS", "5")
-    BOLT_API_VERIFY_TLS = env_flag("BOLT_API_VERIFY_TLS", True)
+    RIDE_PROVIDER = os.getenv("RIDE_PROVIDER", "local")
+    INDRIVE_API_BASE_URL = os.getenv("INDRIVE_API_BASE_URL", "")
+    INDRIVE_API_TOKEN = os.getenv("INDRIVE_API_TOKEN", "")
+    INDRIVE_API_TIMEOUT_SECONDS = env_float("INDRIVE_API_TIMEOUT_SECONDS", "5")
+    INDRIVE_API_VERIFY_TLS = env_flag("INDRIVE_API_VERIFY_TLS", True)
     # Reconciliation polls the owning system for a booking whose submission
     # outcome was uncertain. It never creates a second booking.
     BOOKING_RECONCILE_ATTEMPTS = env_int("BOOKING_RECONCILE_ATTEMPTS", 6)
@@ -178,26 +178,26 @@ def validate_configuration(settings: Mapping[str, Any]) -> None:
 
     _require(bool(settings.get("METRICS_TOKEN")), "METRICS_TOKEN must be configured.")
 
-    provider = str(settings.get("RIDE_PROVIDER", "sandbox"))
+    provider = str(settings.get("RIDE_PROVIDER", "local"))
     _require(
-        provider in {"sandbox", "bolt"},
-        "RIDE_PROVIDER must be 'sandbox' or 'bolt'.",
+        provider in {"local", "indrive"},
+        "RIDE_PROVIDER must be 'local' or 'indrive'.",
     )
-    if provider == "bolt":
-        base_url = str(settings.get("BOLT_API_BASE_URL", ""))
-        _require(bool(base_url), "BOLT_API_BASE_URL must be configured for RIDE_PROVIDER=bolt.")
+    if provider == "indrive":
+        base_url = str(settings.get("INDRIVE_API_BASE_URL", ""))
+        _require(bool(base_url), "INDRIVE_API_BASE_URL must be configured for RIDE_PROVIDER=indrive.")
         _require(
             base_url.startswith("https://"),
-            "BOLT_API_BASE_URL must use HTTPS for RIDE_PROVIDER=bolt.",
+            "INDRIVE_API_BASE_URL must use HTTPS for RIDE_PROVIDER=indrive.",
         )
-        _require(bool(settings.get("BOLT_API_TOKEN")), "BOLT_API_TOKEN must be configured for RIDE_PROVIDER=bolt.")
+        _require(bool(settings.get("INDRIVE_API_TOKEN")), "INDRIVE_API_TOKEN must be configured for RIDE_PROVIDER=indrive.")
         _require(
-            float(settings.get("BOLT_API_TIMEOUT_SECONDS", 5)) > 0,
-            "BOLT_API_TIMEOUT_SECONDS must be greater than zero.",
+            float(settings.get("INDRIVE_API_TIMEOUT_SECONDS", 5)) > 0,
+            "INDRIVE_API_TIMEOUT_SECONDS must be greater than zero.",
         )
     else:
         raise ConfigurationError(
-            "The live environment requires RIDE_PROVIDER=bolt. A live deployment without a "
+            "The live environment requires RIDE_PROVIDER=indrive. A live deployment without a "
             "downstream booking system would accept bookings it cannot fulfil."
         )
 

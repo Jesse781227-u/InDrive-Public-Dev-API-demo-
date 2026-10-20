@@ -1,7 +1,7 @@
 import unittest
 
-from bolt_sandbox import create_app
-from bolt_sandbox.config import Config
+from indrive_ops import create_app
+from indrive_ops.config import Config
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 
@@ -72,16 +72,16 @@ class AppTests(unittest.TestCase):
     def test_not_found_uses_stable_error_envelope(self):
         response = self.client.get("/does-not-exist")
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.json["error"]["code"], "resource_not_found")
+        self.assertEqual(response.json["meta"]["reason"], "resource_not_found")
         self.assertEqual(
-            response.json["error"]["request_id"],
+            response.json["meta"]["debug_id"],
             response.headers["X-Request-Id"],
         )
 
     def test_method_not_allowed_preserves_allow_header(self):
         response = self.client.post("/health/live")
         self.assertEqual(response.status_code, 405)
-        self.assertEqual(response.json["error"]["code"], "method_not_allowed")
+        self.assertEqual(response.json["meta"]["reason"], "method_not_allowed")
         self.assertIn("GET", response.headers["Allow"])
 
     def test_postgres_url_uses_the_installed_psycopg_driver(self):

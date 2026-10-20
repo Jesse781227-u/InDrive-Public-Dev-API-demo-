@@ -1,17 +1,17 @@
-"""Local provider used when no downstream Bolt service is connected.
+"""Local provider used when no downstream inDrive service is connected.
 
-This adapter keeps the repository's operator-configured behaviour: prices come
-from the product's configured pricebook, routing and ETA are unavailable, and
-availability is reported as unconfigured rather than guessed. It never reports
-a downstream booking, because there is no downstream booking system in this
-mode.
+This adapter keeps the repository's local behaviour: the recommended minimum
+bidding fare comes from a configured fare table, routing and ETA are
+unavailable, and availability is reported as unconfigured rather than
+guessed. It never reports a downstream booking, because there is no downstream
+booking system in this mode.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from bolt_sandbox.providers.base import (
+from indrive_ops.providers.base import (
     BookingReceipt,
     BookingRequest,
     FareEstimate,
@@ -24,81 +24,82 @@ from bolt_sandbox.providers.base import (
     ServiceProduct,
 )
 
-SOURCES = {"operator_configured", "test_fixture"}
+FARE_SOURCES = {"local_fare_table", "test_fixture"}
 
 
-def pricebook_from_capabilities(
+def recommended_fare_from_capabilities(
     capabilities: dict[str, Any],
     environment: str,
-) -> tuple[int, int, str]:
-    """Read the operator-configured pricebook out of a product's capabilities.
+) -> tuple[int, str]:
+    """Read the recommended minimum bidding fare out of a product's capabilities.
 
     Raises :class:`ProviderUnconfigured` with the ``pricing_unconfigured`` code
-    when the product has no usable pricebook. The same rule applies whether
-    the price comes from the local pricebook or a downstream pricing service.
+    when the product has no usable fare table. The same rule applies whether
+    the fare comes from the local table or a downstream fare service.
     """
-    pricebook = capabilities.get("pricebook") if isinstance(capabilities, dict) else None
-    if not isinstance(pricebook, dict):
+    fare_table = capabilities.get("fare_table") if isinstance(capabilities, dict) else None
+    if not isinstance(fare_table, dict):
         raise ProviderUnconfigured(
-            "No operator-configured pricebook is available for this product.",
+            "No recommended fare is available for this product.",
             code="pricing_unconfigured",
         )
-    minimum = pricebook.get("minimum_minor")
-    maximum = pricebook.get("maximum_minor")
-    source = pricebook.get("source")
+    amount = fare_table.get("recommended_minor")
+    source = fare_table.get("source")
     if (
-        isinstance(minimum, bool)
-        or not isinstance(minimum, int)
-        or isinstance(maximum, bool)
-        or not isinstance(maximum, int)
-        or minimum < 0
-        or maximum < minimum
-        or source not in SOURCES
+        isinstance(amount, bool)
+        or not isinstance(amount, int)
+        or amount <= 0
+        or source not in FARE_SOURCES
     ):
         raise ProviderUnconfigured(
-            "The product pricebook configuration is invalid.",
+            "The product fare table configuration is invalid.",
             code="pricing_unconfigured",
         )
     if source == "test_fixture" and environment != "test":
         raise ProviderUnconfigured(
-            "The product pricebook configuration is invalid.",
+            "The product fare table configuration is invalid.",
             code="pricing_unconfigured",
         )
-    return minimum, maximum, source
+    return amount, source
 
 
-class SandboxPricingProvider:
-    """Prices a ride from the product's operator-configured pricebook."""
+class LocalPricingProvider:
+    """Prices a ride from the product's configured recommended fare."""
 
-    name = "sandbox"
+    name = "local"
 
     def estimate_ride(self, request: PricingRequest) -> RideEstimateResult:
         product = request.product
-        minimum, maximum, source = pricebook_from_capabilities(
+        amount, source = recommended_fare_from_capabilities(
             product.capabilities, product.environment
         )
         return RideEstimateResult(
-            fare=_fare(minimum, maximum, product.currency, source, _pricebook_version(product)),
+            fare=FareEstimate(
+                recommended_minor=amount,
+                currency=product.currency,
+                source=source,
+                source_version=_fare_table_version(product),
+            ),
             route=RouteEstimate(source="unconfigured"),
             availability="unconfigured",
             availability_source="no_dispatch_provider",
-            source_version=_pricebook_version(product),
+            source_version=_fare_table_version(product),
         )
 
 
-class SandboxCatalogueProvider:
+class LocalCatalogueProvider:
     """The local product table is the catalogue while no catalogue is connected."""
 
-    name = "sandbox"
+    name = "local"
 
     def list_ride_products(self, environment: str) -> list[ServiceProduct]:
         return []
 
 
-class SandboxBookingProvider:
+class LocalBookingProvider:
     """Records that no downstream booking system owns the booking."""
 
-    name = "sandbox"
+    name = "local"
     is_external = False
 
     def submit_booking(self, request: BookingRequest) -> BookingReceipt:
@@ -128,10 +129,10 @@ class SandboxBookingProvider:
         )
 
 
-class SandboxNotificationProvider:
+class LocalNotificationProvider:
     """No messaging route is connected in the local environment."""
 
-    name = "sandbox"
+    name = "local"
     is_external = False
 
     def send_notification(self, request: NotificationRequest) -> NotificationReceipt:
@@ -141,25 +142,15 @@ class SandboxNotificationProvider:
         )
 
 
-def _fare(minimum: int, maximum: int, currency: str, source: str, version: str) -> FareEstimate:
-    return FareEstimate(
-        minimum_minor=minimum,
-        maximum_minor=maximum,
-        currency=currency,
-        source=source,
-        source_version=version,
-    )
-
-
-def _pricebook_version(product: ServiceProduct) -> str:
-    """The version of the configured pricebook, so a price can name its source."""
+def _fare_table_version(product: ServiceProduct) -> str:
+    """The version of the configured fare table, so a fare can name its source."""
     capabilities = product.capabilities if isinstance(product.capabilities, dict) else {}
-    pricebook = capabilities.get("pricebook")
-    if isinstance(pricebook, dict):
-        version = pricebook.get("version")
+    fare_table = capabilities.get("fare_table")
+    if isinstance(fare_table, dict):
+        version = fare_table.get("version")
         if isinstance(version, str) and version:
             return version
-    version = capabilities.get("pricebook_version")
+    version = capabilities.get("fare_table_version")
     if isinstance(version, str) and version:
         return version
     return "unversioned"
