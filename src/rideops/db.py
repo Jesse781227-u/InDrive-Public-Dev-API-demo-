@@ -930,6 +930,32 @@ class WebhookDeliveryAttempt(Base):
     secret_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
 
+class SimulationSettings(Base):
+    """The simulation's timings, editable at runtime.
+
+    The simulation is a product feature, not only a deployment setting: an
+    operator watching a demo needs to slow the negotiation down or speed it
+    up without restarting anything.
+    """
+
+    __tablename__ = "simulation_settings"
+    __table_args__ = (
+        CheckConstraint("dispatch_delay_seconds >= 0", name="ck_simulation_dispatch_delay"),
+        CheckConstraint("offer_window_seconds >= 0", name="ck_simulation_offer_window"),
+        CheckConstraint("progress_delay_seconds >= 0", name="ck_simulation_progress_delay"),
+        CheckConstraint("driver_response_count > 0", name="ck_simulation_driver_count"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    dispatch_delay_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
+    offer_window_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=120)
+    progress_delay_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
+    driver_response_count: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
 class RetentionAuditRecord(Base):
     __tablename__ = "retention_audit_records"
     __table_args__ = (

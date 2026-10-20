@@ -126,6 +126,8 @@ This table is the v1 contract. The implementation status of each route is summar
 | `POST` | `/api/ride-ops/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` | Queue manual replay. | `webhooks:write` | `202` |
 | `GET` | `/api/ride-ops/v1/events` | App event feed; filters by event type/resource/date. | `events:read` | `200` |
 | `GET` | `/api/ride-ops/v1/events/{event_id}` | Read immutable event. | `events:read` | `200` |
+| `GET` | `/api/ride-ops/v1/simulation` | Read the simulation's pace. | `simulation:read` | `200` |
+| `PATCH` | `/api/ride-ops/v1/simulation` | Change the simulation's pace. | `simulation:write` | `200` |
 
 No driver/courier directory, direct messaging, passenger account, payment, routing, or booking marketplace is included.
 

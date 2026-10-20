@@ -170,6 +170,7 @@ class BookingRequest:
     driver_note: str | None = None
     expense_note: str | None = None
     directives: dict[str, Any] = field(default_factory=dict)
+    simulation_settings: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

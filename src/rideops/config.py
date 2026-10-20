@@ -129,6 +129,19 @@ class ConfigurationError(RuntimeError):
     """Raised when a deployment configuration cannot start the service safely."""
 
 
+def current_config() -> dict:
+    """The configuration of the running application.
+
+    The worker and the dispatch engine both need it, and neither of them
+    should import the other.
+    """
+    from flask import current_app, has_app_context
+
+    if has_app_context():
+        return dict(current_app.config)
+    return {}
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ConfigurationError(message)

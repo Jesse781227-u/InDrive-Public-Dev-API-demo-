@@ -16,17 +16,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from rideops.db import Product
-from rideops.providers.base import (
-    BookingReceipt,
-    BookingRequest,
-    DriverOffer,
-    FareEstimate,
-    NotificationRequest,
-    PricingRequest,
-    ProviderUnconfigured,
-    RideEstimateResult,
-    RouteEstimate,
-    ServiceProduct,
+from rideops.providers.base import ServiceProduct
+from rideops.providers.simulation import (
+    SimulatedBookingProvider,
+    SimulatedCatalogueProvider,
+    SimulatedNotificationProvider,
+    SimulatedPricingProvider,
 )
 
 
@@ -51,124 +46,6 @@ class ProviderBundle:
         return bool(getattr(self.notifications, "is_external", False))
 
 
-class SimulatedPricingProvider:
-    """Prices a ride from the product's configured recommended-fare table."""
-
-    name = "simulated"
-
-    def estimate_ride(self, request: PricingRequest) -> RideEstimateResult:
-        from rideops.providers.simulation import recommended_fare_from_capabilities
-
-        amount, source = recommended_fare_from_capabilities(
-            request.product.capabilities, request.product.environment
-        )
-        version = _fare_table_version(request.product)
-        return RideEstimateResult(
-            fare=FareEstimate(
-                recommended_minor=amount,
-                currency=request.product.currency,
-                source=source,
-                source_version=version,
-            ),
-            route=RouteEstimate(source="unconfigured"),
-            availability="available",
-            availability_source="local_simulation",
-            source_version=version,
-        )
-
-
-class SimulatedCatalogueProvider:
-    """The local product table is the catalogue."""
-
-    name = "simulated"
-
-    def list_ride_products(self, environment: str) -> list[ServiceProduct]:
-        return []
-
-
-class SimulatedBookingProvider:
-    """Simulates the order system that receives a submitted ride.
-
-    There is no order system outside this process. What the simulation
-    provides is the *behaviour* the rest of the product is built against: a
-    dispatch that produces driver responses, a counter-offer at a driver's own
-    price, and - when a caller asks for it - a dispatch that never confirms so
-    the recovery path can be seen.
-    """
-
-    name = "simulated"
-    is_external = False
-
-    def submit_booking(self, request: BookingRequest) -> BookingReceipt:
-        from rideops.providers.simulation import (
-            generate_responses,
-            simulated_order_id,
-        )
-
-        responses = generate_responses(
-            seed=request.reference,
-            offered_fare_minor=request.offered_fare_minor,
-            currency=request.currency,
-            recommended_fare_minor=request.recommended_fare_minor,
-        )
-        offers = [
-            DriverOffer(
-                external_offer_id=response.external_offer_id,
-                driver_label=response.driver_label,
-                offered_fare_minor=response.offered_fare_minor,
-                currency=response.currency,
-                driver_rating=response.driver_rating,
-                vehicle_summary={
-                    "description": response.vehicle_description,
-                    "vehicle_class": response.vehicle_class,
-                },
-                arrival_estimate_seconds=response.arrival_estimate_seconds,
-                distance_meters=response.distance_meters,
-            )
-            for response in responses
-        ]
-        return BookingReceipt(
-            external_booking_id=simulated_order_id(request.reference),
-            status="offered",
-            source="local_simulation",
-            source_version="simulated",
-            provider_status="countered",
-            offers=offers,
-        )
-
-    def fetch_booking(self, reference: str) -> BookingReceipt | None:
-        return None
-
-    def cancel_booking(self, reference: str, idempotency_key: str) -> BookingReceipt:
-        raise ProviderUnconfigured(
-            "There is no order system outside this process to cancel.",
-            code="dispatch_mode_unconfigured",
-        )
-
-    def reschedule_booking(self, reference: str, pickup_at, idempotency_key: str) -> BookingReceipt:
-        raise ProviderUnconfigured(
-            "There is no order system outside this process to reschedule.",
-            code="dispatch_mode_unconfigured",
-        )
-
-
-class SimulatedNotificationProvider:
-    """Passenger messaging is simulated; no message leaves the process."""
-
-    name = "simulated"
-    is_external = False
-
-    def send_notification(self, request: NotificationRequest) -> Any:
-        from rideops.providers.base import NotificationReceipt
-
-        return NotificationReceipt(
-            external_message_id=f"sim_msg_{abs(hash(request.reference)) % 10**8:08d}",
-            status="simulated",
-            source="local_simulation",
-            source_version="simulated",
-        )
-
-
 def build_providers(config: Any) -> ProviderBundle:
     """Build the adapter bundle for a deployment."""
     return ProviderBundle(
@@ -183,16 +60,9 @@ def build_providers(config: Any) -> ProviderBundle:
 def service_product_from_row(product: Product) -> ServiceProduct:
     """Project a locally configured product into the provider contract."""
     capabilities = product.capabilities if isinstance(product.capabilities, dict) else {}
-    fare_table = capabilities.get("fare_table")
-    source_version = "unversioned"
-    if isinstance(fare_table, dict):
-        version = fare_table.get("version")
-        if isinstance(version, str) and version:
-            source_version = version
-    if source_version == "unversioned":
-        version = capabilities.get("fare_table_version")
-        if isinstance(version, str) and version:
-            source_version = version
+    from rideops.providers.simulation import fare_table_version
+
+    source_version = fare_table_version(capabilities)
     return ServiceProduct(
         external_id=product.public_id,
         display_name=product.display_name,
@@ -207,15 +77,3 @@ def service_product_from_row(product: Product) -> ServiceProduct:
         source_version=source_version,
     )
 
-
-def _fare_table_version(product: ServiceProduct) -> str:
-    capabilities = product.capabilities if isinstance(product.capabilities, dict) else {}
-    fare_table = capabilities.get("fare_table")
-    if isinstance(fare_table, dict):
-        version = fare_table.get("version")
-        if isinstance(version, str) and version:
-            return version
-    version = capabilities.get("fare_table_version")
-    if isinstance(version, str) and version:
-        return version
-    return "unversioned"

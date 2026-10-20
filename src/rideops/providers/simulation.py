@@ -27,10 +27,21 @@ from __future__ import annotations
 import hashlib
 import random
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from typing import Any
 
-from rideops.db import utcnow
+from rideops.providers.base import (
+    BookingReceipt,
+    BookingRequest,
+    DriverOffer,
+    FareEstimate,
+    NotificationRequest,
+    PricingRequest,
+    ProviderOutcomeUncertain,
+    ProviderUnconfigured,
+    RideEstimateResult,
+    RouteEstimate,
+    ServiceProduct,
+)
 
 #: Simulated drivers. The roster is fixed so that a demo reads consistently;
 #: the individual responses still vary by ride, because the pricing is
@@ -187,39 +198,10 @@ def simulated_order_id(reference: str) -> str:
     return f"sim_{digest[:16]}"
 
 
-def recommended_fare(
-    *,
-    reference: str,
-    base_minor: int,
-    currency: str,
-) -> int:
-    """The platform's recommended minimum bidding fare for a route.
-
-    The recommendation is the price the product would pre-fill, and the
-    requester may offer it or more.
-    """
-    return max(1, int(base_minor))
 
 
-def negotiation_deadline(now: datetime | None = None, minutes: int = 10) -> datetime:
-    """When a ride's offer stops attracting responses."""
-    return (now or utcnow()) + timedelta(minutes=minutes)
 
 
-def progress_schedule(now: datetime | None = None) -> list[tuple[datetime, str]]:
-    """The simulated timeline of a ride once a driver is assigned.
-
-    Each step is how long the ride waits before moving on. The steps are
-    deliberately short so that a demo shows a completed ride, and long enough
-    that the states are visible one at a time.
-    """
-    start = now or utcnow()
-    return [
-        (start + timedelta(seconds=8), "DRIVER_ARRIVING"),
-        (start + timedelta(seconds=18), "DRIVER_ARRIVED"),
-        (start + timedelta(seconds=30), "TRIP_STARTED"),
-        (start + timedelta(seconds=45), "COMPLETED"),
-    ]
 
 
 def simulation_directives(metadata: dict[str, Any] | None) -> dict[str, Any]:
@@ -234,6 +216,144 @@ def simulation_directives(metadata: dict[str, Any] | None) -> dict[str, Any]:
     return directives if isinstance(directives, dict) else {}
 
 
-def should_fail_to_confirm(metadata: dict[str, Any] | None) -> bool:
-    """Whether this ride's dispatch is simulated as never confirming."""
-    return simulation_directives(metadata).get("dispatch") == "unconfirmed"
+def should_fail_to_confirm(directives: dict[str, Any] | None) -> bool:
+    """Whether the caller asked for a dispatch that never confirms."""
+    if not isinstance(directives, dict):
+        return False
+    return directives.get("dispatch") == "unconfirmed"
+
+
+class SimulatedPricingProvider:
+    """Prices a ride from the product's configured recommended-fare table."""
+
+    name = "simulated"
+
+    def estimate_ride(self, request: PricingRequest) -> RideEstimateResult:
+        from rideops.providers.simulation import recommended_fare_from_capabilities
+
+        amount, source = recommended_fare_from_capabilities(
+            request.product.capabilities, request.product.environment
+        )
+        version = fare_table_version(request.product.capabilities)
+        return RideEstimateResult(
+            fare=FareEstimate(
+                recommended_minor=amount,
+                currency=request.product.currency,
+                source=source,
+                source_version=version,
+            ),
+            route=RouteEstimate(source="unconfigured"),
+            availability="available",
+            availability_source="local_simulation",
+            source_version=version,
+        )
+
+
+class SimulatedCatalogueProvider:
+    """The local product table is the catalogue."""
+
+    name = "simulated"
+
+    def list_ride_products(self, environment: str) -> list[ServiceProduct]:
+        return []
+
+
+class SimulatedBookingProvider:
+    """Simulates the order system that receives a submitted ride.
+
+    There is no order system outside this process. What the simulation
+    provides is the *behaviour* the rest of the product is built against: a
+    dispatch that produces driver responses, a counter-offer at a driver's own
+    price, and - when a caller asks for it - a dispatch that never confirms so
+    the recovery path can be seen.
+    """
+
+    name = "simulated"
+    is_external = False
+
+    def submit_booking(self, request: BookingRequest) -> BookingReceipt:
+        if should_fail_to_confirm(request.directives):
+            # The caller asked for a dispatch that never confirms, so the
+            # recovery path can be seen without having to break something.
+            raise ProviderOutcomeUncertain("The simulated dispatch did not confirm.")
+        from rideops.providers.simulation import (
+            generate_responses,
+            simulated_order_id,
+        )
+
+        responses = generate_responses(
+            seed=request.reference,
+            offered_fare_minor=request.offered_fare_minor,
+            currency=request.currency,
+            recommended_fare_minor=request.recommended_fare_minor,
+            count=int(request.simulation_settings.get("driver_response_count", 3)),
+        )
+        offers = [
+            DriverOffer(
+                external_offer_id=response.external_offer_id,
+                driver_label=response.driver_label,
+                offered_fare_minor=response.offered_fare_minor,
+                currency=response.currency,
+                driver_rating=response.driver_rating,
+                vehicle_summary={
+                    "description": response.vehicle_description,
+                    "vehicle_class": response.vehicle_class,
+                },
+                arrival_estimate_seconds=response.arrival_estimate_seconds,
+                distance_meters=response.distance_meters,
+            )
+            for response in responses
+        ]
+        return BookingReceipt(
+            external_booking_id=simulated_order_id(request.reference),
+            status="offered",
+            source="local_simulation",
+            source_version="simulated",
+            provider_status="countered",
+            offers=offers,
+        )
+
+    def fetch_booking(self, reference: str) -> BookingReceipt | None:
+        return None
+
+    def cancel_booking(self, reference: str, idempotency_key: str) -> BookingReceipt:
+        raise ProviderUnconfigured(
+            "There is no order system outside this process to cancel.",
+            code="dispatch_mode_unconfigured",
+        )
+
+    def reschedule_booking(self, reference: str, pickup_at, idempotency_key: str) -> BookingReceipt:
+        raise ProviderUnconfigured(
+            "There is no order system outside this process to reschedule.",
+            code="dispatch_mode_unconfigured",
+        )
+
+
+class SimulatedNotificationProvider:
+    """Passenger messaging is simulated; no message leaves the process."""
+
+    name = "simulated"
+    is_external = False
+
+    def send_notification(self, request: NotificationRequest) -> Any:
+        from rideops.providers.base import NotificationReceipt
+
+        return NotificationReceipt(
+            external_message_id=f"sim_msg_{abs(hash(request.reference)) % 10**8:08d}",
+            status="simulated",
+            source="local_simulation",
+            source_version="simulated",
+        )
+
+
+def fare_table_version(capabilities: dict[str, Any]) -> str:
+    """The version of the configured fare table, so a fare can name its source."""
+    fare_table = capabilities.get("fare_table")
+    if isinstance(fare_table, dict):
+        version = fare_table.get("version")
+        if isinstance(version, str) and version:
+            return version
+    version = capabilities.get("fare_table_version")
+    if isinstance(version, str) and version:
+        return version
+    return "unversioned"

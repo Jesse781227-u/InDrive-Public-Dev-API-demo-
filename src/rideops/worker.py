@@ -45,6 +45,7 @@ from rideops.dispatch import (
     close_negotiation,
     dispatch_ride,
     notify_guest,
+    simulation_settings,
 )
 from rideops.db import Event, GuestAction, OutboxJob, RequestObservation, Ride
 from rideops.providers.registry import ProviderBundle
@@ -359,7 +360,7 @@ def _schedule_negotiation_end(engine, job: ClaimedJob, ride_public_id: str) -> N
             )
             if ride is None:
                 return
-            window = int(_worker_config(engine).get("SIMULATION_OFFER_WINDOW_SECONDS", 120))
+            window = simulation_settings(session, _worker_config(engine))["offer_window_seconds"]
             schedule_job(
                 session,
                 principal=_ride_principal(ride),
@@ -404,7 +405,7 @@ def _schedule_progress(engine, job: ClaimedJob, ride_public_id: str) -> None:
             )
             if ride is None:
                 return
-            delay = int(_worker_config(engine).get("SIMULATION_PROGRESS_DELAY_SECONDS", 8))
+            delay = simulation_settings(session, _worker_config(engine))["progress_delay_seconds"]
             schedule_job(
                 session,
                 principal=_ride_principal(ride),
@@ -492,11 +493,9 @@ def run_retention_for_all_environments(engine) -> list[RetentionResult]:
 
 def _worker_config(engine) -> dict[str, Any]:
     """The configuration the worker was started with."""
-    from flask import current_app, has_app_context
+    from rideops.config import current_config
 
-    if has_app_context():
-        return dict(current_app.config)
-    return {}
+    return current_config()
 
 
 def _process_webhook_delivery(engine) -> bool:

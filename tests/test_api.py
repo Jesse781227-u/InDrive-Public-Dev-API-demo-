@@ -939,7 +939,7 @@ class ApiTests(unittest.TestCase):
             )
 
     def test_flexible_ride_reschedules_from_scheduled_and_dispatch_window_until_search(self):
-        booked_date = date.today() + timedelta(days=3)
+        booked_date = datetime.now(ZoneInfo("Europe/Berlin")).date() + timedelta(days=3)
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=booked_date.isoformat(),
@@ -1019,7 +1019,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(searching_reschedule.json["meta"]["reason"], "ride_not_reschedulable")
 
     def test_flexible_guest_capability_is_retrieved_once_and_redeemed_once(self):
-        booked_date = date.today() + timedelta(days=3)
+        booked_date = datetime.now(ZoneInfo("Europe/Berlin")).date() + timedelta(days=3)
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=booked_date.isoformat(),

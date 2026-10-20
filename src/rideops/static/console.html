@@ -9,7 +9,7 @@
   <link rel="icon" href="/static/brand/indrive-logo-dark.svg" type="image/svg+xml">
 </head>
 <body>
-  <a class="visually-hidden" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main">Skip to content</a>
 
   <div class="shell">
     <aside class="sidebar">
@@ -32,6 +32,12 @@
             <circle cx="10" cy="10" r="7.2"/><path d="M10 6.2v7.6M6.2 10h7.6"/>
           </svg>
           New ride
+        </a>
+        <a class="nav__link" href="#/simulation" data-nav="simulation">
+          <svg class="nav__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <path d="M4 6h12M4 10h12M4 14h7"/><circle cx="14" cy="14" r="2.4"/>
+          </svg>
+          Simulation
         </a>
         <a class="nav__link" href="/driver-client">
           <svg class="nav__icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -59,6 +65,7 @@
       </header>
 
       <main class="content" id="main" tabindex="-1">
+        <p class="live-region" id="announcer" role="status" aria-live="polite"></p>
         <div class="stack" id="view">
           <div class="skeleton" style="height: 120px"></div>
           <div class="skeleton" style="height: 220px"></div>

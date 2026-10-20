@@ -26,9 +26,10 @@ public API a third party would use.
 
 | Screen | What it does |
 | --- | --- |
-| **Rides** | Active, awaiting-offer, and completed rides, with counts and a card per ride. |
-| **New ride** | Pickup, drop-off, ride type, passenger and requester details, the recommended fare, and the requester's offer. |
-| **Ride** | The drivers' responses with their price, rating, vehicle, and arrival estimate; accept a counter-offer, make a new offer, or cancel; the fare panel; and the full event history. |
+| **Rides** | Awaiting a guest, awaiting an offer, active, and completed rides, with counts and a card per ride. |
+| **New ride** | Pickup, drop-off, ride type, booking mode, passenger and requester details, the recommended fare, and the requester's offer. |
+| **Ride** | The drivers' responses with their price, rating, vehicle, and arrival estimate; accept a counter-offer, make a new offer, or cancel; the fare panel; and the full event history. For a flexible-date ride, the **guest invitation** panel opens the one-time capability and lets the guest pick their time. |
+| **Simulation** | The simulation's pace: how long before the offer goes live, how long it stays open, how fast a ride progresses, and how many drivers respond. |
 
 Everything simulated is labelled as simulated — in the header, on the ride,
 and on the dispatch state. The console refreshes itself, because the
@@ -78,6 +79,11 @@ negotiation, or fast:
 | `SIMULATION_PROGRESS_DELAY_SECONDS` | `8` | How long each step of the ride takes |
 | `SIMULATION_DRIVER_RESPONSE_COUNT` | `3` | How many drivers respond |
 
+These are the starting values. The console's **Simulation** screen changes
+them at runtime, which is how a demonstration is slowed down to watch the
+negotiation or sped up to watch a ride complete. A ride already in flight keeps
+the pace it was given.
+
 ### The API
 
 The surface is a normal REST API under `/api/ride-ops/v1`, with the
@@ -100,6 +106,8 @@ GET    /api/ride-ops/v1/rides/{ride_id}/driver
 POST   /api/ride-ops/v1/rides/{ride_id}/status
 GET    /api/ride-ops/v1/events
 GET    /api/ride-ops/v1/events/{event_id}
+GET    /api/ride-ops/v1/simulation            the simulation's pace
+PATCH  /api/ride-ops/v1/simulation            change it
 GET    /api/ride-ops/v1/webhooks ...             event delivery to a subscriber
 ```
 

@@ -10,6 +10,17 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+def local_date(days_ahead: int = 0, zone_name: str = "Europe/Berlin") -> str:
+    """A date in the booking's own time zone.
+
+    The booking window is expressed in the product's local time zone, so a
+    fixture that books "today" has to mean today *there*. Using the machine's
+    date breaks at the edge of the day in any zone that is not UTC.
+    """
+    zone = ZoneInfo(zone_name)
+    return (datetime.now(zone).date() + timedelta(days=days_ahead)).isoformat()
+
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -32,16 +43,13 @@ from rideops.db import (
     Ride,
     RideEstimate,
     RideOffer,
-    RideTransition,
     WebhookDelivery,
     WebhookDeliveryAttempt,
     WebhookSecretVersion,
 )
 from rideops.providers.base import (
     BookingReceipt,
-    DriverOffer,
     NotificationReceipt,
-    ProviderOutcomeUncertain,
 )
 from rideops.providers.registry import ProviderBundle
 from rideops.worker import process_one
@@ -157,6 +165,8 @@ class WebhookTestsBase(unittest.TestCase):
         "events:read",
         "webhooks:read",
         "webhooks:write",
+        "simulation:read",
+        "simulation:write",
     }
     secret = secrets.token_urlsafe(36)
     credential_public_id = "integrationkey1234"
@@ -671,7 +681,7 @@ class SimulationDispatchTests(WebhookTestsBase):
     def test_the_guest_notification_is_recorded_as_simulated_not_sent(self):
         quote = self.ride_estimate(
             "flexible_date",
-            booked_local_date=(date.today() + timedelta(days=3)).isoformat(),
+            booked_local_date=local_date(3),
             timezone="Europe/Berlin",
         )
         created = self.client.post(
@@ -795,7 +805,7 @@ class RetentionTests(WebhookTestsBase):
 
     def test_expired_guest_capabilities_are_purged_with_an_audit_record(self):
         engine = self.app.extensions["database_engine"]
-        quote = self.ride_estimate("flexible_date", booked_local_date=date.today().isoformat(), timezone="Europe/Berlin")
+        quote = self.ride_estimate("flexible_date", booked_local_date=local_date(), timezone="Europe/Berlin")
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
             "/api/ride-ops/v1/rides",
@@ -934,13 +944,13 @@ class RideNoteTests(WebhookTestsBase):
         """inDrive publishes a 90-day scheduling horizon; the service must match it."""
         inside = self.ride_estimate(
             "flexible_date",
-            booked_local_date=(date.today() + timedelta(days=80)).isoformat(),
+            booked_local_date=local_date(80),
             timezone="Europe/Berlin",
         )
         self.assertEqual(inside.status_code, 201, inside.json)
         outside = self.ride_estimate(
             "flexible_date",
-            booked_local_date=(date.today() + timedelta(days=120)).isoformat(),
+            booked_local_date=local_date(120),
             timezone="Europe/Berlin",
         )
         self.assertEqual(outside.status_code, 422)
@@ -1162,6 +1172,175 @@ class ConsoleTests(WebhookTestsBase):
             self.assertEqual(response.status_code, 404)
         finally:
             app.extensions["database_engine"].dispose()
+
+
+class SimulationSettingsTests(WebhookTestsBase):
+    """The simulation's timings, as an operator can change them."""
+
+    def setUp(self):
+        self.app = self.build_app()
+        # The dispatch job is due immediately, so one step is one process_one.
+        self.app.config["SIMULATION_DISPATCH_DELAY_SECONDS"] = 0
+
+    def test_the_settings_default_to_the_configuration(self):
+        response = self.client.get("/api/ride-ops/v1/simulation", headers=self.headers(key="sim"))
+        self.assertEqual(response.status_code, 200, response.json)
+        settings = response.json["simulation"]
+        self.assertEqual(settings["driver_response_count"], 3)
+        self.assertGreaterEqual(settings["offer_window_seconds"], 0)
+
+    def test_the_settings_can_be_changed_and_are_persisted(self):
+        response = self.client.patch(
+            "/api/ride-ops/v1/simulation",
+            json={"idempotency_key": str(uuid.uuid4()), "driver_response_count": 1, "dispatch_delay_seconds": 0},
+            headers=self.headers(key="sim-write"),
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["simulation"]["driver_response_count"], 1)
+        self.assertEqual(response.json["simulation"]["dispatch_delay_seconds"], 0)
+        again = self.client.get("/api/ride-ops/v1/simulation", headers=self.headers(key="sim-read"))
+        self.assertEqual(again.json["simulation"]["driver_response_count"], 1)
+
+    def test_out_of_range_settings_are_refused(self):
+        response = self.client.patch(
+            "/api/ride-ops/v1/simulation",
+            json={"idempotency_key": str(uuid.uuid4()), "driver_response_count": 0},
+            headers=self.headers(key="sim-bad"),
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json["meta"]["reason"], "invalid_field")
+
+    def test_the_setting_bounds_are_enforced(self):
+        from rideops.dispatch import SETTING_BOUNDS
+
+        for key, (low, high) in SETTING_BOUNDS.items():
+            self.assertLessEqual(low, high)
+            response = self.client.patch(
+                "/api/ride-ops/v1/simulation",
+                json={"idempotency_key": str(uuid.uuid4()), key: high + 1},
+                headers=self.headers(key="sim-high"),
+            )
+            self.assertEqual(response.status_code, 422, key)
+
+    def test_a_dispatch_can_be_simulated_as_never_confirming(self):
+        quote = self.ride_estimate()
+        created = self.client.post(
+            "/api/ride-ops/v1/rides",
+            json={
+                "estimate_id": quote.json["id"],
+                "requester": {"name": "Business"},
+                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "metadata": {"simulate": {"dispatch": "unconfirmed"}},
+            },
+            headers=self.headers(key="unconfirmed"),
+        )
+        self.assertEqual(created.status_code, 202, created.json)
+        engine = self.app.extensions["database_engine"]
+        with self.app.app_context():
+            process_one(engine)
+        with Session(engine) as session:
+            row = session.scalar(select(Ride).where(Ride.public_id == created.json["id"]))
+            self.assertEqual(row.dispatch_state, "unconfirmed")
+            self.assertEqual(row.status, "REQUESTED")
+
+    def test_the_dispatch_outcome_is_recorded(self):
+        quote = self.ride_estimate()
+        created = self.client.post(
+            "/api/ride-ops/v1/rides",
+            json={
+                "estimate_id": quote.json["id"],
+                "requester": {"name": "Business"},
+                "passenger": {"name": "Guest", "phone": "+15550102030"},
+            },
+            headers=self.headers(key="outcome"),
+        )
+        engine = self.app.extensions["database_engine"]
+        with self.app.app_context():
+            process_one(engine)
+        with Session(engine) as session:
+            outcome = session.scalar(select(DispatchCallOutcome))
+            self.assertIsNotNone(outcome)
+            self.assertEqual(outcome.operation, "dispatch_ride")
+            self.assertEqual(outcome.status, "succeeded")
+
+
+class GuestInvitationTests(WebhookTestsBase):
+    """The guest half of a flexible-date booking."""
+
+    def setUp(self):
+        self.app = self.build_app()
+
+    def _flexible_ride(self, key="guest"):
+        quote = self.ride_estimate(
+            "flexible_date",
+            booked_local_date=local_date(3),
+            timezone="Europe/Berlin",
+        )
+        self.assertEqual(quote.status_code, 201, quote.json)
+        created = self.client.post(
+            "/api/ride-ops/v1/rides",
+            json={
+                "estimate_id": quote.json["id"],
+                "requester": {"name": "Business"},
+                "passenger": {"name": "Guest", "phone": "+15550102030"},
+            },
+            headers=self.headers(key=key),
+        )
+        self.assertEqual(created.status_code, 202, created.json)
+        return created.json
+
+    def test_a_flexible_ride_exposes_its_guest_invitation(self):
+        ride = self._flexible_ride()
+        response = self.client.get(
+            f"/api/ride-ops/v1/rides/{ride['id']}", headers=self.headers(key="read")
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertTrue(response.json["guest_notification_id"])
+        self.assertEqual(response.json["status"], "FLEXIBLE_BOOKING_OPEN")
+
+    def test_an_ordinary_ride_has_no_guest_invitation(self):
+        ride = self.create_ride()
+        response = self.client.get(
+            f"/api/ride-ops/v1/rides/{ride['id']}", headers=self.headers(key="read")
+        )
+        self.assertIsNone(response.json["guest_notification_id"])
+
+    def test_the_guest_can_redeem_the_invitation_once(self):
+        ride = self._flexible_ride()
+        notification_id = ride["guest_notification_id"]
+        opened = self.client.post(
+            f"/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve",
+            json={"idempotency_key": str(uuid.uuid4())},
+            headers=self.headers(key="open"),
+        )
+        self.assertEqual(opened.status_code, 200, opened.json)
+        token = opened.json["guest_action_token"]
+        self.assertTrue(token)
+
+        chosen = self.client.post(
+            "/api/ride-ops/v1/guest-bookings/select-time",
+            json={
+                "idempotency_key": str(uuid.uuid4()),
+                "local_date": local_date(3),
+                "local_time": "14:30:00",
+                "timezone": "Europe/Berlin",
+            },
+            headers={"Authorization": "GuestAction " + token, "Content-Type": "application/json"},
+        )
+        self.assertEqual(chosen.status_code, 200, chosen.json)
+        self.assertEqual(chosen.json["status"], "FLEXIBLE_TIME_SELECTED")
+
+        again = self.client.post(
+            "/api/ride-ops/v1/guest-bookings/select-time",
+            json={
+                "idempotency_key": str(uuid.uuid4()),
+                "local_date": local_date(3),
+                "local_time": "15:30:00",
+                "timezone": "Europe/Berlin",
+            },
+            headers={"Authorization": "GuestAction " + token, "Content-Type": "application/json"},
+        )
+        self.assertEqual(again.status_code, 401)
 
 if __name__ == "__main__":
     unittest.main()

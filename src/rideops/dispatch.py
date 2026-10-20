@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from rideops.auth import Principal
+from rideops.config import current_config
 from rideops.db import (
     DispatchCallOutcome,
     Driver,
@@ -31,6 +32,7 @@ from rideops.db import (
     Ride,
     RideDriverAssignment,
     RideOffer,
+    SimulationSettings,
 )
 from rideops.providers.base import (
     BookingReceipt,
@@ -103,6 +105,7 @@ def _build_request(session: Session, ride: Ride, idempotency_key: str) -> Bookin
         driver_note=ride.driver_note,
         expense_note=ride.expense_note,
         directives=dict(ride.metadata_json or {}).get("simulate") or {},
+        simulation_settings=simulation_settings(session, current_config()),
     )
 
 
@@ -447,3 +450,55 @@ def schedule(
 
 def negotiation_deadline(seconds: int, *, reference: str) -> datetime:
     return now() + timedelta(seconds=seconds)
+
+
+#: The simulation's timings, as an operator can change them.
+SETTING_BOUNDS = {
+    "dispatch_delay_seconds": (0, 3600),
+    "offer_window_seconds": (0, 86400),
+    "progress_delay_seconds": (0, 3600),
+    "driver_response_count": (1, 12),
+}
+
+
+def simulation_settings(session: Session, config) -> dict[str, int]:
+    """The simulation's timings: what is persisted, else the configuration.
+
+    The caller's session is used, never a second one: opening a second
+    session against the same database while the first holds a transaction
+    would interleave two transactions on one connection.
+    """
+    defaults = {
+        "dispatch_delay_seconds": int(config.get("SIMULATION_DISPATCH_DELAY_SECONDS", 6)),
+        "offer_window_seconds": int(config.get("SIMULATION_OFFER_WINDOW_SECONDS", 120)),
+        "progress_delay_seconds": int(config.get("SIMULATION_PROGRESS_DELAY_SECONDS", 8)),
+        "driver_response_count": int(config.get("SIMULATION_DRIVER_RESPONSE_COUNT", 3)),
+    }
+    row = session.get(SimulationSettings, 1)
+    if row is None:
+        return defaults
+    return {
+        "dispatch_delay_seconds": int(row.dispatch_delay_seconds),
+        "offer_window_seconds": int(row.offer_window_seconds),
+        "progress_delay_seconds": int(row.progress_delay_seconds),
+        "driver_response_count": int(row.driver_response_count),
+    }
+
+
+def update_simulation_settings(session: Session, values: dict[str, int]) -> dict[str, int]:
+    """Persist new simulation timings, creating the row if it is not there."""
+    row = session.get(SimulationSettings, 1)
+    if row is None:
+        row = SimulationSettings(id=1)
+        session.add(row)
+        session.flush()
+    for key, value in values.items():
+        setattr(row, key, value)
+    row.updated_at = now()
+    session.flush()
+    return {
+        "dispatch_delay_seconds": int(row.dispatch_delay_seconds),
+        "offer_window_seconds": int(row.offer_window_seconds),
+        "progress_delay_seconds": int(row.progress_delay_seconds),
+        "driver_response_count": int(row.driver_response_count),
+    }

@@ -136,6 +136,11 @@ be reproduced and a test can assert on it.
   at the same price is an acceptance.
 - The fare cannot change once the ride is `DRIVER_ASSIGNED`.
 - The requester can change the offer only while it is open.
+- A dispatch can be simulated as never confirming, so the recovery path is
+  visible without breaking anything. A ride asks for that with
+  `metadata.simulate.dispatch = "unconfirmed"`.
+- The simulation's pace is persisted and editable at runtime, so a
+  negotiation can be watched rather than described.
 
 ### 4.3 What the simulation is for
 
@@ -171,7 +176,19 @@ The console has three screens:
 | **Ride** | The drivers' responses with the price difference against the offer, the accept action, the re-offer action, the cancel action, the fare panel, the trip panel, and the event history. |
 
 The console refreshes itself every four seconds, unless an operator is typing
-or the tab is hidden.
+or the tab is hidden. The guest's one-time capability is kept for the session
+when it is retrieved, because the server will not disclose it twice.
+
+### 5.1 The guest half
+
+A flexible-date ride is not finished when it is created: the guest has to
+choose a time. The ride screen carries the **guest invitation** panel, which
+opens the one-time capability and lets the guest pick a time on the booked
+date. That is what the guest's link does; here an operator can play the
+guest's part, which is how the flow gets demonstrated.
+
+The console also creates each of the three booking modes, so the whole model is
+reachable without writing to the API by hand.
 
 ## 6. The driver tool
 

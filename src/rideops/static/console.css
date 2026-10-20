@@ -933,6 +933,89 @@ h2.display {
 }
 
 /* ==========================================================================
+   Accessibility
+   ========================================================================== */
+
+/* A visible focus ring is never removed, only restyled, so a keyboard user
+   can always see where they are. */
+:focus-visible {
+  outline: 2px solid var(--green-dark);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-3);
+  top: var(--space-3);
+  z-index: 60;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--green);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* The screen reader hears the view change and the count of what is in it. */
+.live-region {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A busy region is announced once, politely, rather than on every tick. */
+[aria-busy="true"] {
+  cursor: progress;
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+}
+
+/* Form fields are at least 44 pixels tall so they are easy to hit. */
+.input,
+.select,
+.textarea {
+  min-height: 2.75rem;
+}
+
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"],
+input[type="number"] {
+  min-height: 2.75rem;
+}
+
+/* Forced colours: keep the structure, let the system choose the palette. */
+@media (forced-colors: active) {
+  .card,
+  .offer,
+  .fare,
+  .chip,
+  .btn,
+  .input,
+  .select {
+    border: 1px solid CanvasText;
+  }
+
+  .btn {
+    background: ButtonFace;
+    color: ButtonText;
+  }
+}
+
+/* ==========================================================================
    Responsive
    ========================================================================== */
 

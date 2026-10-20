@@ -163,7 +163,15 @@
   }
 
   // Ride states, grouped the way an operator thinks about them.
-  var AWAITING = ["REQUESTED", "SEARCHING", "OFFERED", "COUNTERED"];
+  var AWAITING = [
+    "REQUESTED",
+    "SEARCHING",
+    "OFFERED",
+    "COUNTERED",
+    "SCHEDULED",
+    "FLEXIBLE_BOOKING_OPEN",
+    "FLEXIBLE_TIME_SELECTED"
+  ];
   var ACTIVE = [
     "DRIVER_ASSIGNED",
     "DRIVER_ARRIVING",
@@ -203,6 +211,13 @@
     document.title = text + " · RideOps console";
   }
 
+  /* The console refreshes itself, so a screen reader is told what changed
+   * rather than being left to notice it. */
+  function announce(message) {
+    var region = document.getElementById("announcer");
+    if (region) region.textContent = message;
+  }
+
   function markNav(name) {
     Array.prototype.forEach.call(nav, function (link) {
       if (link.getAttribute("data-nav") === name) link.setAttribute("aria-current", "page");
@@ -221,29 +236,31 @@
       var rides = (payload && payload.rides) || [];
       clear(view);
       view.appendChild(dashboard(rides));
+      announce(
+        rides.length + " ride" + (rides.length === 1 ? "" : "s") + " loaded."
+      );
     }).catch(function (error) {
       clear(view);
       view.appendChild(notice(error.message, "error"));
     });
   }
 
+  var AWAITING_GUEST = ["FLEXIBLE_BOOKING_OPEN"];
+
   function dashboard(rides) {
-    var counts = { awaiting: 0, active: 0, done: 0 };
-    rides.forEach(function (ride) {
-      counts[bucket(ride.status)] += 1;
-    });
-
-    var tiles = el("div", { class: "grid grid--cards" }, [
-      tile("Awaiting offer", counts.awaiting, "The fare is on the table."),
-      tile("Active", counts.active, "A driver is on the way."),
-      tile("Completed", counts.done, "Finished, cancelled, or lapsed.")
-    ]);
-
     var groups = [
-      { key: "awaiting", label: "Awaiting an offer", items: rides.filter(function (r) { return bucket(r.status) === "awaiting"; }) },
+      { key: "guest", label: "Awaiting a guest", items: rides.filter(function (r) { return AWAITING_GUEST.indexOf(r.status) !== -1; }) },
+      { key: "awaiting", label: "Awaiting an offer", items: rides.filter(function (r) { return bucket(r.status) === "awaiting" && AWAITING_GUEST.indexOf(r.status) === -1; }) },
       { key: "active", label: "Active", items: rides.filter(function (r) { return bucket(r.status) === "active"; }) },
       { key: "done", label: "Completed", items: rides.filter(function (r) { return bucket(r.status) === "done"; }) }
     ];
+
+    var tiles = el("div", { class: "grid grid--cards" }, [
+      tile("Awaiting a guest", groups[0].items.length, "The guest has to pick a time."),
+      tile("Awaiting offer", groups[1].items.length, "The fare is on the table."),
+      tile("Active", groups[2].items.length, "A driver is on the way."),
+      tile("Completed", groups[3].items.length, "Finished, cancelled, or lapsed.")
+    ]);
 
     var sections = groups.map(function (group) {
       if (!group.items.length) return null;
@@ -322,6 +339,37 @@
     var estimate = null;
 
     var productSelect = el("select", { class: "select", id: "product" });
+    var modeSelect = el("select", { class: "select", id: "mode" });
+    [
+      { value: "on_demand", label: "Immediate - the rider is riding now" },
+      { value: "scheduled", label: "Scheduled - a fixed pickup time" },
+      { value: "flexible_date", label: "Flexible - the guest chooses the time" }
+    ].forEach(function (option) {
+      modeSelect.appendChild(el("option", { value: option.value, text: option.label }));
+    });
+    var scheduleInput = el("input", { class: "input", type: "datetime-local", id: "pickup-at" });
+    var dateInput = el("input", { class: "input", type: "date", id: "booked-date" });
+    var zoneInput = el("input", { class: "input", id: "timezone", value: "Europe/Berlin" });
+    var scheduleField = el("div", { class: "field" }, [
+      el("label", { class: "field__label", for: "pickup-at", text: "Pickup time" }), scheduleInput,
+      el("p", { class: "field__hint", text: "The pickup time, in the ride's time zone." })
+    ]);
+    var dateField = el("div", { class: "field" }, [
+      el("label", { class: "field__label", for: "booked-date", text: "Booked date" }), dateInput,
+      el("p", { class: "field__hint", text: "The guest picks a time on this date." })
+    ]);
+    var zoneField = el("div", { class: "field" }, [
+      el("label", { class: "field__label", for: "timezone", text: "Time zone" }), zoneInput
+    ]);
+    scheduleField.style.display = "none";
+    dateField.style.display = "none";
+    zoneField.style.display = "none";
+    modeSelect.addEventListener("change", function () {
+      var mode = modeSelect.value;
+      scheduleField.style.display = mode === "scheduled" ? "" : "none";
+      dateField.style.display = mode === "flexible_date" ? "" : "none";
+      zoneField.style.display = mode === "on_demand" ? "none" : "";
+    });
     var pickupLat = input("pickup-lat", "Latitude", "52.5200", "52.5200");
     var pickupLng = input("pickup-lng", "Longitude", "13.4050", "13.4050");
     var pickupAddress = input("pickup-address", "Pickup address", "Sample entrance", "Sample entrance, Berlin");
@@ -352,14 +400,22 @@
     }
 
     function estimateBody() {
-      return {
+      var body = {
         idempotency_key: uuid(),
         product_id: productSelect.value,
-        booking_mode: "on_demand",
+        booking_mode: modeSelect.value,
         pickup: readPoint(pickupLat, pickupLng, pickupAddress),
         dropoff: readPoint(dropoffLat, dropoffLng, dropoffAddress),
         stops: []
       };
+      if (modeSelect.value === "scheduled") {
+        body.timezone = zoneInput.value.trim();
+        body.pickup_at = new Date(scheduleInput.value).toISOString();
+      } else if (modeSelect.value === "flexible_date") {
+        body.timezone = zoneInput.value.trim();
+        body.booked_local_date = dateInput.value;
+      }
+      return body;
     }
 
     function applyEstimate() {
@@ -394,8 +450,16 @@
           el("div", { class: "field" }, [
             el("label", { class: "field__label", for: "product", text: "Ride type" }),
             productSelect,
-            el("p", { class: "field__hint", text: "The vehicle classes inDrive would offer in this city. Simulated locally." })
+            el("p", { class: "field__hint", text: "The vehicle classes that would be offered in this city. Simulated locally." })
           ]),
+          el("div", { class: "field" }, [
+            el("label", { class: "field__label", for: "mode", text: "Booking mode" }),
+            modeSelect,
+            el("p", { class: "field__hint", text: "Immediate, a fixed time, or a flexible date where the guest chooses." })
+          ]),
+          scheduleField,
+          dateField,
+          zoneField,
           el("div", { class: "field-grid field-grid--pair" }, [
             el("div", { class: "field" }, [el("span", { class: "field__label", text: "Pickup" }), pickupLat, pickupLng, pickupAddress]),
             el("div", { class: "field" }, [el("span", { class: "field__label", text: "Drop-off" }), dropoffLat, dropoffLng, dropoffAddress])
@@ -505,6 +569,83 @@
     return field;
   }
 
+
+  var SETTING_FIELDS = [
+    { key: "dispatch_delay_seconds", label: "Dispatch delay", unit: "seconds", hint: "How long before the offer goes live." },
+    { key: "offer_window_seconds", label: "Offer window", unit: "seconds", hint: "How long the offer stays open for the drivers' responses." },
+    { key: "progress_delay_seconds", label: "Progress step", unit: "seconds", hint: "How long each step of the ride takes once a driver is assigned." },
+    { key: "driver_response_count", label: "Driver responses", unit: "drivers", hint: "How many drivers respond to an offer." }
+  ];
+
+  function renderSimulation() {
+    setTitle("Simulation");
+    markNav("simulation");
+    clear(view);
+    view.appendChild(el("div", { class: "skeleton", style: "height: 200px" }));
+    api("GET", "/simulation").then(function (payload) {
+      var settings = (payload && payload.simulation) || {};
+      clear(view);
+      view.appendChild(simulationCard(settings));
+    }).catch(function (error) {
+      clear(view);
+      view.appendChild(notice(error.message, "error"));
+    });
+  }
+
+  function simulationCard(settings) {
+    var inputs = {};
+    var body = el("div", { class: "card__body stack" }, [
+      notice("The simulation is what puts offers on the table and moves rides along. Changing these settings takes effect on the next step - a ride already in flight keeps the pace it was given.")
+    ]);
+
+    var grid = el("div", { class: "field-grid field-grid--pair" });
+    SETTING_FIELDS.forEach(function (field) {
+      var input = el("input", {
+        class: "input",
+        type: "number",
+        min: field.key === "driver_response_count" ? "1" : "0",
+        value: String(settings[field.key] === undefined ? 0 : settings[field.key])
+      });
+      inputs[field.key] = input;
+      grid.appendChild(
+        el("div", { class: "field" }, [
+          el("span", { class: "field__label", text: field.label + " (" + field.unit + ")" }),
+          input,
+          el("p", { class: "field__hint", text: field.hint })
+        ])
+      );
+    });
+    body.appendChild(grid);
+
+    var save = el("button", { class: "btn", type: "button", text: "Save" });
+    save.addEventListener("click", function () {
+      save.disabled = true;
+      var payload = {};
+      SETTING_FIELDS.forEach(function (field) {
+        payload[field.key] = parseInt(inputs[field.key].value, 10);
+      });
+      api("PATCH", "/simulation", Object.assign({ idempotency_key: uuid() }, payload))
+        .then(function () {
+          renderSimulation();
+        })
+        .catch(function (error) {
+          body.appendChild(notice(error.message, "error"));
+        })
+        .finally(function () {
+          save.disabled = false;
+        });
+    });
+    body.appendChild(el("div", { class: "row" }, [save]));
+
+    return el("div", { class: "card" }, [
+      el("div", { class: "card__header" }, [
+        el("h2", { class: "display", style: "font-size: var(--text-md);", text: "Simulation" }),
+        el("span", { class: "chip chip--simulated", text: "local" })
+      ]),
+      body
+    ]);
+  }
+
   // ------------------------------------------------------------ ride detail
 
   function renderRideDetail(rideId) {
@@ -526,6 +667,9 @@
         });
         clear(view);
         view.appendChild(rideDetail(ride, offers, events));
+        announce(
+          "Ride " + ride.status.toLowerCase().replace(/_/g, " ") + ", " + offers.length + " driver responses."
+        );
       })
       .catch(function (error) {
         clear(view);
@@ -569,7 +713,8 @@
         el("dl", { class: "pairs" }, [
           el("dt", { text: "Passenger" }), el("dd", { text: (ride.passenger && ride.passenger.name) || "—" }),
           el("dt", { text: "Requester" }), el("dd", { text: (ride.requester && ride.requester.name) || "—" }),
-          el("dt", { text: "Ride type" }), el("dd", { text: (ride.booking_mode || "").replace(/_/g, " ") }),
+          el("dt", { text: "Booking mode" }), el("dd", { text: (ride.booking_mode || "").replace(/_/g, " ") }),
+          el("dt", { text: "Booked date" }), el("dd", { text: ride.booked_local_date || "—" }),
           el("dt", { text: "Driver note" }), el("dd", { text: ride.driver_note || "—" }),
           el("dt", { text: "Expense note" }), el("dd", { text: ride.expense_note || "—" }),
           el("dt", { text: "Dispatch" }), el("dd", { text: (dispatch.mode || "simulated") + " · " + (dispatch.state || "pending") + (dispatch.order_id ? " · " + dispatch.order_id : "") })
@@ -580,11 +725,12 @@
     var offersCard = offersCardFor(ride, offers);
     var historyCard = historyCardFor(events);
     var actionsCard = actionsCardFor(ride);
+    var guest = ride.booking_mode === "flexible_date" ? guestPanel(ride) : null;
 
     return el("div", { class: "stack" }, [
       head,
       el("div", { class: "grid grid--split" }, [
-        el("div", { class: "stack" }, [offersCard, actionsCard]),
+        el("div", { class: "stack" }, [guest, offersCard, actionsCard].filter(Boolean)),
         el("div", { class: "stack" }, [fareCard, tripCard, historyCard])
       ])
     ]);
@@ -723,6 +869,123 @@
     return card;
   }
 
+
+  /* A guest capability can be retrieved once. The console keeps it for the
+   * session so that a refresh does not lose it - the server will not give it
+   * out a second time. */
+  var guestCapabilities = {};
+
+  function guestPanel(ride) {
+    var card = el("div", { class: "card" }, [
+      el("div", { class: "card__header" }, [
+        el("h3", { class: "eyebrow", text: "Guest invitation" }),
+        el("span", { class: "faint", style: "font-size: var(--text-xs);", text: "waiting for the guest" })
+      ])
+    ]);
+    var body = el("div", { class: "card__body stack" });
+
+    if (!ride.guest_notification_id) {
+      body.appendChild(notice("This ride is not waiting on a guest."));
+      card.appendChild(body);
+      return card;
+    }
+
+    var known = guestCapabilities[ride.guest_notification_id];
+    var link = el("code", {
+      class: "mono",
+      style: "word-break: break-all;",
+      text: known || "not opened yet"
+    });
+    var tokenBox = el("div", { class: "field" }, [
+      el("span", { class: "field__label", text: "One-time guest capability" }),
+      link,
+      el("p", { class: "field__hint", text: "The guest redeems this once to choose a time. It is retrieved once and never shown again." })
+    ]);
+    body.appendChild(tokenBox);
+
+    var open = el("button", { class: "btn btn--ghost btn--sm", type: "button", text: "Open the invitation" });
+    open.addEventListener("click", function () {
+      open.disabled = true;
+      api("POST", "/test/guest-notifications/" + encodeURIComponent(ride.guest_notification_id) + "/retrieve", {
+        idempotency_key: uuid()
+      })
+        .then(function (payload) {
+          var token = payload.guest_action_token || "";
+          guestCapabilities[ride.guest_notification_id] = token;
+          link.textContent = token;
+          open.disabled = true;
+          open.textContent = "Opened";
+        })
+        .catch(function (error) {
+          body.appendChild(notice(error.message, "error"));
+        })
+        .finally(function () {
+          open.disabled = false;
+        });
+    });
+    if (known) {
+      open.disabled = true;
+      open.textContent = "Opened";
+    }
+    body.appendChild(el("div", { class: "row" }, [open]));
+
+    var dateInput = el("input", {
+      class: "input",
+      type: "date",
+      id: "guest-date",
+      value: ride.booked_local_date || ""
+    });
+    var timeInput = el("input", { class: "input", type: "time", id: "guest-time", value: "14:30" });
+    var choose = el("button", { class: "btn", type: "button", text: "The guest chooses a time" });
+    choose.addEventListener("click", function () {
+      var token = link.textContent.trim();
+      if (!token || token === "—") {
+        body.appendChild(notice("Open the invitation first to get the guest capability.", "error"));
+        return;
+      }
+      choose.disabled = true;
+      var payload = {
+        idempotency_key: uuid(),
+        local_date: dateInput.value,
+        local_time: timeInput.value + ":00",
+        timezone: ride.timezone || "Europe/Berlin"
+      };
+      fetch(API + "/guest-bookings/select-time", {
+        method: "POST",
+        headers: {
+          Authorization: "GuestAction " + token,
+          "Content-Type": "application/json",
+          "Idempotency-Key": uuid()
+        },
+        body: JSON.stringify(payload)
+      })
+        .then(function (response) {
+          return response.json().then(function (parsed) {
+            if (!response.ok) {
+              throw new Error((parsed.meta && parsed.meta.message) || "The guest could not choose a time.");
+            }
+            route();
+          });
+        })
+        .catch(function (error) {
+          body.appendChild(notice(error.message, "error"));
+        })
+        .finally(function () {
+          choose.disabled = false;
+        });
+    });
+    body.appendChild(
+      el("div", { class: "field" }, [
+        el("span", { class: "field__label", text: "Guest time" }),
+        el("div", { class: "row" }, [dateInput, timeInput, choose]),
+        el("p", { class: "field__hint", text: "The guest picks a time on the booked date. This is what the guest's SMS link does." })
+      ])
+    );
+
+    card.appendChild(body);
+    return card;
+  }
+
   function historyCardFor(events) {
     var items = events.map(function (event) {
       return el("li", { class: "timeline__item" }, [
@@ -757,7 +1020,11 @@
     var parts = hash.split("/").filter(Boolean);
     if (parts[0] === "rides" && parts[1] === "new") renderNewRide();
     else if (parts[0] === "rides" && parts[1]) renderRideDetail(parts[1]);
+    else if (parts[0] === "simulation") renderSimulation();
     else renderDashboard();
+    if (document.activeElement === document.body) {
+      document.getElementById("main").focus({ preventScroll: true });
+    }
   }
 
   document.getElementById("refresh").addEventListener("click", function () {

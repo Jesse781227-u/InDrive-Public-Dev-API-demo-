@@ -34,6 +34,8 @@ CONSOLE_SCOPES = frozenset(
         "rides:read",
         "rides:write",
         "events:read",
+        "simulation:read",
+        "simulation:write",
     }
 )
 

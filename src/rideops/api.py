@@ -274,7 +274,7 @@ def _timestamp(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _ride_data(ride: Ride) -> dict[str, Any]:
+def _ride_data(ride: Ride, guest_notification_id: str | None = None) -> dict[str, Any]:
     return {
         "id": ride.public_id,
         "service_type": "ride",
@@ -288,6 +288,7 @@ def _ride_data(ride: Ride) -> dict[str, Any]:
         "stops": ride.stops,
         "driver_note": ride.driver_note,
         "expense_note": ride.expense_note,
+        "guest_notification_id": guest_notification_id,
         "pickup_at": _timestamp(ride.pickup_at),
         "booked_local_date": ride.booked_local_date.isoformat() if ride.booked_local_date else None,
         "timezone": ride.timezone_name,
@@ -614,6 +615,22 @@ def _catalogue_availability() -> dict[str, dict[str, str]]:
         }
         for product in catalogue
     }
+
+
+def _guest_notification_id(session: Session, ride: Ride) -> str | None:
+    """The identifier of the guest invitation for a flexible-date ride."""
+    if ride.booking_mode != "flexible_date":
+        return None
+    action = session.scalar(
+        select(GuestAction)
+        .where(
+            GuestAction.ride_id == ride.id,
+            GuestAction.revoked_at.is_(None),
+        )
+        .order_by(GuestAction.created_at.desc())
+        .limit(1)
+    )
+    return action.notification_public_id if action is not None else None
 
 
 @api.get("/products")
@@ -1096,9 +1113,7 @@ def create_ride():
                         dedupe_key=f"ride:{ride.public_id}:dispatch",
                         run_at=now
                         + timedelta(
-                            seconds=int(
-                                current_app.config.get("SIMULATION_DISPATCH_DELAY_SECONDS", 6)
-                            )
+                            seconds=_simulation_settings(session)["dispatch_delay_seconds"]
                         ),
                     )
                 if ride.booking_mode == "flexible_date":
@@ -1146,6 +1161,60 @@ def create_ride():
         session.close()
 
 
+def _simulation_settings(session: Session | None = None) -> dict[str, int]:
+    """The simulation's timings: what is persisted, else the configuration."""
+    from rideops.dispatch import simulation_settings
+
+    if session is not None:
+        return simulation_settings(session, dict(current_app.config))
+    with Session(current_app.extensions["database_engine"]) as own:
+        return simulation_settings(own, dict(current_app.config))
+
+
+@api.get("/simulation")
+@require_scope("simulation:read")
+def get_simulation():
+    """Read the simulation's timings."""
+    return jsonify(_response_body({"simulation": _simulation_settings()}))
+
+
+@api.patch("/simulation")
+@require_scope("simulation:write")
+@_mutation
+def update_simulation():
+    """Change the simulation's timings.
+
+    The simulation is a product feature, so its pace is an operator's choice
+    rather than a deployment constant. The values are bounded so that a
+    demonstration cannot be made unwatchable by accident.
+    """
+    from rideops.dispatch import SETTING_BOUNDS, update_simulation_settings
+
+    body = _json_object()
+    values: dict[str, int] = {}
+    for key, (low, high) in SETTING_BOUNDS.items():
+        if key not in body:
+            continue
+        value = body[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ApiError(
+                422,
+                "invalid_field",
+                f"{key} must be an integer between {low} and {high}.",
+                field=key,
+            )
+        values[key] = value
+    if not values:
+        raise ApiError(422, "invalid_field", "No settings were supplied.", field="simulation")
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            updated = update_simulation_settings(session, values)
+    finally:
+        session.close()
+    return jsonify(_response_body({"simulation": updated}))
+
+
 @api.get("/rides")
 @require_scope("rides:read")
 def list_rides():
@@ -1189,7 +1258,7 @@ def get_ride(ride_id: str):
         ))
         if ride is None:
             raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
-        return jsonify(_response_body(_ride_data(ride)))
+        return jsonify(_response_body(_ride_data(ride, _guest_notification_id(session, ride))))
 
 
 @api.get("/rides/<string:ride_id>/driver")
