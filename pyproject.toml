@@ -3,9 +3,9 @@ requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hypothetical-ride-developer-api"
-version = "0.1.0"
-description = "Independent hypothetical ride and parcel delivery API with device-reported GPS"
+name = "bolt-ride-operations-api"
+version = "0.2.0"
+description = "Bolt ride operations API for the Ride Booker guest-ride workflow"
 requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.1,<4",

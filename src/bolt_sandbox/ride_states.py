@@ -32,6 +32,7 @@ class RideActor(StrEnum):
     SANDBOX_WORKER = "sandbox_worker"
     OPERATOR = "operator"
     DRIVER_DEVICE = "driver_device"
+    PROVIDER = "provider"
     SYSTEM = "system"
 
 
@@ -108,55 +109,67 @@ _APP_CANCELLABLE = frozenset(
 _TRANSITIONS = {
     (RideStatus.REQUESTED, RideStatus.SEARCHING): (
         RideMode.ON_DEMAND,
-        RideActor.OPERATOR,
+        (RideActor.OPERATOR, RideActor.PROVIDER),
     ),
     (RideStatus.FLEXIBLE_BOOKING_OPEN, RideStatus.FLEXIBLE_TIME_SELECTED): (
         RideMode.FLEXIBLE_DATE,
-        RideActor.GUEST_CAPABILITY,
+        (RideActor.GUEST_CAPABILITY,),
     ),
     (RideStatus.FLEXIBLE_BOOKING_OPEN, RideStatus.EXPIRED): (
         RideMode.FLEXIBLE_DATE,
-        RideActor.SCHEDULER,
+        (RideActor.SCHEDULER,),
     ),
     (RideStatus.FLEXIBLE_TIME_SELECTED, RideStatus.SCHEDULED): (
         RideMode.FLEXIBLE_DATE,
-        RideActor.SCHEDULER,
+        (RideActor.SCHEDULER,),
     ),
     (RideStatus.SCHEDULED, RideStatus.DISPATCH_WINDOW_OPEN): (
         None,
-        RideActor.SCHEDULER,
+        (RideActor.SCHEDULER, RideActor.PROVIDER),
     ),
     (RideStatus.DISPATCH_WINDOW_OPEN, RideStatus.SEARCHING): (
         None,
-        RideActor.OPERATOR,
+        (RideActor.OPERATOR, RideActor.PROVIDER),
     ),
     (RideStatus.SCHEDULED, RideStatus.SEARCHING): (
         None,
-        RideActor.OPERATOR,
+        (RideActor.OPERATOR, RideActor.PROVIDER),
     ),
     (RideStatus.SEARCHING, RideStatus.DRIVER_ASSIGNED): (
         None,
-        RideActor.OPERATOR,
+        (RideActor.OPERATOR, RideActor.PROVIDER),
     ),
     (RideStatus.DRIVER_ASSIGNED, RideStatus.DRIVER_ARRIVING): (
         None,
-        RideActor.DRIVER_DEVICE,
+        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
     ),
     (RideStatus.DRIVER_ARRIVING, RideStatus.DRIVER_ARRIVED): (
         None,
-        RideActor.DRIVER_DEVICE,
+        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
     ),
     (RideStatus.DRIVER_ARRIVED, RideStatus.TRIP_STARTED): (
         None,
-        RideActor.DRIVER_DEVICE,
+        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
     ),
     (RideStatus.TRIP_STARTED, RideStatus.COMPLETED): (
         None,
-        RideActor.DRIVER_DEVICE,
+        (RideActor.DRIVER_DEVICE, RideActor.PROVIDER),
     ),
     (RideStatus.SEARCHING, RideStatus.NO_DRIVERS_AVAILABLE): (
         None,
-        RideActor.SANDBOX_WORKER,
+        (RideActor.SANDBOX_WORKER, RideActor.PROVIDER),
+    ),
+    (RideStatus.REQUESTED, RideStatus.NO_DRIVERS_AVAILABLE): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
+    (RideStatus.SCHEDULED, RideStatus.NO_DRIVERS_AVAILABLE): (
+        None,
+        (RideActor.PROVIDER,),
+    ),
+    (RideStatus.DISPATCH_WINDOW_OPEN, RideStatus.NO_DRIVERS_AVAILABLE): (
+        None,
+        (RideActor.PROVIDER,),
     ),
 }
 
@@ -189,12 +202,12 @@ def validate_ride_transition(
         raise InvalidRideTransition("Terminal rides cannot transition.")
 
     if target == RideStatus.CANCELLED:
-        if actor != RideActor.APP or current not in _APP_CANCELLABLE:
+        if actor not in (RideActor.APP, RideActor.PROVIDER) or current not in _APP_CANCELLABLE:
             raise InvalidRideTransition("Ride cancellation is not allowed in this state.")
         return
 
     if target == RideStatus.FAILED:
-        if actor != RideActor.SYSTEM or not permanent_failure:
+        if actor not in (RideActor.SYSTEM, RideActor.PROVIDER) or not permanent_failure:
             raise InvalidRideTransition(
                 "Only a classified permanent system fault may fail a ride."
             )
@@ -232,6 +245,6 @@ def validate_ride_transition(
     if rule is None:
         raise InvalidRideTransition("Ride transition is not allowed.")
 
-    required_mode, required_actor = rule
-    if actor != required_actor or (required_mode is not None and mode != required_mode):
+    required_mode, allowed_actors = rule
+    if actor not in allowed_actors or (required_mode is not None and mode != required_mode):
         raise InvalidRideTransition("Ride transition actor or booking mode is invalid.")

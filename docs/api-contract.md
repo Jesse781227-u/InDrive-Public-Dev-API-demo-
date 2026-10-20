@@ -1,17 +1,20 @@
 # Ride & Delivery API Contract
 
-This contract defines a unified developer platform for passenger rides and parcel delivery: product discovery, estimates and quotes, booking, lifecycle updates, and event access. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
+This contract defines the HTTP surface of the Bolt ride operations service: product discovery, estimates and quotes, booking, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
+
+**Status.** This document describes the repository's own proposal. It is **not** an approved Bolt API contract. The proposed downstream integration is specified separately, and must be replaced with the approved version, in [`bolt-integration-contract.md`](bolt-integration-contract.md).
 
 ## 1. Contract choices
 
 ### Quotes are separate resources/endpoints
 
-Use `POST /v1/ride-estimates` and `POST /v1/delivery-quotes`, not one polymorphic `POST /estimates`. Both are “quote” experiences in the shared platform, but fields and validation differ: ride mode/time zone/stops versus sender/recipient/package measurements. Separate endpoints and database tables reject invalid cross-service shapes early and prevent a parcel from being represented as a passenger journey. `GET /v1/products` remains shared and each product explicitly carries `service_type` and service-specific capabilities.
+Use `POST /v1/ride-estimates` and `POST /v1/delivery-quotes`, not one polymorphic `POST /estimates`. Both are "quote" experiences in the shared platform, but fields and validation differ: ride mode/time zone/stops versus sender/recipient/package measurements. Separate endpoints and database tables reject invalid cross-service shapes early and prevent a parcel from being represented as a passenger journey. `GET /v1/products` remains shared and each product explicitly carries `service_type` and service-specific capabilities.
 
 ### Shared contract conventions
 
 - All resource routes begin `/v1`.
-- App/environment-scoped API key or client-credentials auth. Separate `test` and `live`; current ride/delivery mutations are test-only and reject live mutations.
+- App/environment-scoped API key or client-credentials auth. Separate `test` and `live`.
+- **Live mutations require a connected downstream booking system.** A deployment whose `RIDE_PROVIDER` is `sandbox` refuses `/v1` mutations in the `live` environment with `403 environment_read_only`. A local record would otherwise be the only record, and would silently diverge from whatever actually dispatched the ride.
 - Example scopes: `products:read`, `ride_estimates:write`, `delivery_quotes:write`, `rides:read`, `rides:write`, `deliveries:read`, `deliveries:write`, `webhooks:read`, `webhooks:write`, `events:read`, `keys:read`, `keys:write`, `applications:read`, `applications:write`. Scope does not imply another scope.
 - API mutations accept `Idempotency-Key`; device location writes instead use a required payload `update_id` UUID so retries are bound to the report. Errors use a stable JSON `error.code`, request ID, and correct HTTP status. Every response includes `X-Request-Id`; collection pages use opaque app/environment/filter-bound cursors.
 - Resources use opaque IDs; times use RFC 3339 UTC except requested local scheduling fields, which also identify an IANA time zone and explicit offset when ambiguous; currency uses ISO code and integer minor units.
@@ -19,26 +22,50 @@ Use `POST /v1/ride-estimates` and `POST /v1/delivery-quotes`, not one polymorphi
 - Guest action capability is a separate one-ride/one-operation secret, never a ride ID. No guest listing/read-by-ride-ID route exists.
 - Fixture inputs are rejected by runtime quote routes. Test fixtures are isolated and explicitly labeled.
 
+### Prices and routes name their source
+
+Every quote and every booking record states where its price and its route came from, and which version of that source was used: `pricing_source`, `pricing_source_version`, `routing_source`, `routing_source_version`. A price that cannot name its source is not issued; a request against a product with no usable pricebook fails with `503 pricing_unconfigured`.
+
+### The booking is owned downstream
+
+`POST /v1/rides` returns `202 Accepted`. It commits the local ride, its transition, its event, and any webhook delivery intent, and then queues durable work for the worker. The worker submits the booking to the owning downstream system outside any lock-holding transaction.
+
+The idempotency key sent downstream is derived from the ride's public identifier and never changes, so a retry of the same ride resolves to the same downstream booking.
+
+`booking.state` reports what is known:
+
+| State | Meaning |
+| --- | --- |
+| `local` | No downstream system owns the booking; the local record is authoritative. |
+| `pending` | The booking has not yet been submitted downstream. |
+| `submitting` | A submission is in flight. |
+| `submitted` | The downstream system accepted the booking and returned its identifier. |
+| `uncertain` | The submission may or may not have been committed. It is reconciled by reading the booking back, and it is never resubmitted blindly. |
+| `failed` | The downstream system refused the booking, or the booking could not be found during reconciliation. |
+| `reconciled` | The downstream booking has been read back and the local ride follows it. |
+
+A downstream failure is never converted into a successful-looking local state.
+
 ## 2. v1 endpoint map
 
 **Status** lists the success code. Every route requires valid app/environment auth except scoped guest action routes and explicitly labeled control-plane operations.
 
-This table defines the v1 target contract. Current implementation status is summarized in the README. External routing, dispatch, courier, messaging, pricing, payment, and webhook providers are not configured.
+This table defines the v1 target contract. The implementation status of each route is summarised in the README. External routing, dispatch, courier, and payment providers are not connected; the pricing, booking, and messaging adapters are implemented against a proposed contract and carry no Bolt approval.
 
 | Method | Path | Purpose | Required scope | Success |
 |---|---|---|---|---|
 | (control plane) | Local admin/provisioner: create app/environment, grant scopes, seed products/policies, issue initial credentials | Not a public ride/delivery API route. App provisioning and live enablement are operator actions. | Operator role | N/A |
-| `POST` | `/v1/oauth/token` | App client-credentials token. | Client credentials | `200` |
-| `GET` | `/v1/applications/me` | Read authenticated app/environment. | `applications:read` | `200` |
-| `PATCH` | `/v1/applications/me` | Update allowed app metadata. | `applications:write` | `200` |
-| `GET` | `/v1/applications/me/api-keys` | List credential metadata. | `keys:read` | `200` |
-| `POST` | `/v1/applications/me/api-keys` | Create key; secret returned once. | `keys:write` | `201` |
-| `POST` | `/v1/applications/me/api-keys/{key_id}/rotate` | Rotate key. | `keys:write` | `201` |
-| `DELETE` | `/v1/applications/me/api-keys/{key_id}` | Revoke key. | `keys:write` | `204` |
-| `GET` | `/v1/products` | List operator-configured products; availability is `unconfigured` without dispatch configuration. | `products:read` | `200` |
+| `POST` | `/v1/oauth/token` | App client-credentials token. **Not implemented.** The repository issues scoped application bearer keys instead. | Client credentials | `200` |
+| `GET` | `/v1/applications/me` | Read authenticated app/environment. **Not implemented.** | `applications:read` | `200` |
+| `PATCH` | `/v1/applications/me` | Update allowed app metadata. **Not implemented.** | `applications:write` | `200` |
+| `GET` | `/v1/applications/me/api-keys` | List credential metadata. **Not implemented.** | `keys:read` | `200` |
+| `POST` | `/v1/applications/me/api-keys` | Create key; secret returned once. **Not implemented.** Provisioning is an operator action today. | `keys:write` | `201` |
+| `POST` | `/v1/applications/me/api-keys/{key_id}/rotate` | Rotate key. **Not implemented.** | `keys:write` | `201` |
+| `DELETE` | `/v1/applications/me/api-keys/{key_id}` | Revoke key. **Not implemented.** | `keys:write` | `204` |
+| `GET` | `/v1/products` | List operator-configured products. Availability comes from the downstream catalogue when one is connected, and is `unconfigured` otherwise. | `products:read` | `200` |
 | `GET` | `/v1/products/{product_id}` | Read product/capability summary. | `products:read` | `200` |
 | `POST` | `/v1/ride-estimates` | Quote passenger journey for selected ride product and booking mode. | `ride_estimates:write` | `201` |
-| `POST` | `/v1/delivery-quotes` | Quote parcel movement for delivery product and package. | `delivery_quotes:write` | `201` |
+| `POST` | `/v1/delivery-quotes` | Quote parcel movement for delivery product and package. Deferred in the first release. | `delivery_quotes:write` | `201` |
 | `POST` | `/v1/rides` | Create on-demand, fixed scheduled, or flexible-date guest ride from one ride estimate. | `rides:write` | `202` |
 | `GET` | `/v1/rides` | List rides owned by the authenticated application/environment, newest first with a signed opaque cursor. | `rides:read` | `200` |
 | `GET` | `/v1/rides/{ride_id}` | Read owned ride. | `rides:read` | `200` |
@@ -49,11 +76,11 @@ This table defines the v1 target contract. Current implementation status is summ
 | `GET` | `/v1/rides/{ride_id}/location` | Read latest sufficiently fresh device-reported location only in an eligible ride state. | `rides:read` | `200` |
 | `GET` | `/v1/rides/{ride_id}/driver` | Read limited assigned driver summary through ride ownership. | `rides:read` | `200` |
 | `POST` | `/v1/guest-bookings/select-time` | Consume one-use flexible-booking capability; `Authorization: GuestAction <token>`, no ride ID in path. | Single-purpose guest capability; no app credential or OAuth scope | `200` |
-| `POST` | `/v1/test/guest-notifications/{notification_id}/retrieve` | Retrieve a guest action capability from the local test control plane; no SMS/email is sent. Test-only, app-scoped and audited. | `rides:read` | `200` |
-| `POST` | `/v1/deliveries` | Create parcel delivery from one delivery quote. | `deliveries:write` | `202` |
-| `GET` | `/v1/deliveries` | List app deliveries, cursor-paginated. | `deliveries:read` | `200` |
-| `GET` | `/v1/deliveries/{delivery_id}` | Read owned delivery. | `deliveries:read` | `200` |
-| `POST` | `/v1/deliveries/{delivery_id}/cancel` | Cancel before parcel handoff, if policy permits. | `deliveries:write` | `200` |
+| `POST` | `/v1/test/guest-notifications/{notification_id}/retrieve` | Retrieve a guest action capability from the local test control plane. Test-only, app-scoped and audited. | `rides:read` | `200` |
+| `POST` | `/v1/deliveries` | Create parcel delivery from one delivery quote. Deferred in the first release. | `deliveries:write` | `202` |
+| `GET` | `/v1/deliveries` | List app deliveries, cursor-paginated. Deferred in the first release. | `deliveries:read` | `200` |
+| `GET` | `/v1/deliveries/{delivery_id}` | Read owned delivery. Deferred in the first release. | `deliveries:read` | `200` |
+| `POST` | `/v1/deliveries/{delivery_id}/cancel` | Cancel before parcel handoff, if policy permits. Deferred in the first release. | `deliveries:write` | `200` |
 | `POST` | `/v1/webhooks` | Create HTTPS event endpoint; signing secret shown once. | `webhooks:write` | `201` |
 | `GET` | `/v1/webhooks` | List endpoints. | `webhooks:read` | `200` |
 | `GET` | `/v1/webhooks/{webhook_id}` | Read endpoint metadata. | `webhooks:read` | `200` |
@@ -66,6 +93,10 @@ This table defines the v1 target contract. Current implementation status is summ
 | `GET` | `/v1/events/{event_id}` | Read immutable event. | `events:read` | `200` |
 
 No driver/courier directory, direct messaging, passenger account, payment, provider-routing, booking marketplace, Reserve or hourly ride API is included.
+
+### Deferred surfaces
+
+`DELIVERY_SURFACE_ENABLED=false` takes the parcel-delivery routes out of service. They then return `403 delivery_surface_deferred`, and delivery products are omitted from `GET /v1/products`. The delivery code is retained, not removed: it is the first thing to bring back when the delivery scope is agreed.
 
 Ride monitoring responses reuse the same safe ride serialization as `GET /v1/rides/{ride_id}`. `GET /v1/rides` returns `{data: [...], has_more, next_cursor}`; cursor payloads are signed, time/id ordered, and bound to the authenticated application and environment. Driver summaries expose only a display label, optional vehicle description, and assignment timestamp; they contain no database or device identifier. App-facing driver/location reads return `404 resource_not_found` outside the caller's tenant/environment, `409 ride_terminal` after a terminal state, and `409 ride_driver_unassigned` when no assignment exists. Location reads also require state `DRIVER_ASSIGNED`, `DRIVER_ARRIVING`, `DRIVER_ARRIVED`, or `TRIP_STARTED`; other states, missing reports, or a report older than 120 seconds return `409 ride_location_unavailable`.
 
@@ -124,7 +155,9 @@ Delivery products use `service_type: "delivery"` and `capabilities.package_const
 }
 ```
 
-For `on_demand`, omit all schedule fields. For `scheduled`, provide `pickup_at` RFC 3339 with offset and `timezone`; for `flexible_date`, provide local date/time zone but no `pickup_at`. The endpoint rejects fields inappropriate to its `booking_mode`. The estimate binds the mode and schedule/date so `POST /v1/rides` cannot change quote intent. Response has `id: est_*`, `service_type: ride`, `booking_mode`, bound schedule, route/stops, `distance_meters: null`, `duration_seconds: null`, `route_source: unconfigured`, and a fixed fare range with currency and `fare.source`, expiry, policy version and environment. A quote does not reserve a driver. No routing adapter exists; missing/invalid operator pricebook configuration returns `503 pricing_unconfigured`.
+For `on_demand`, omit all schedule fields. For `scheduled`, provide `pickup_at` RFC 3339 with offset and `timezone`; for `flexible_date`, provide local date/time zone but no `pickup_at`. The endpoint rejects fields inappropriate to its `booking_mode`. The estimate binds the mode and schedule/date so `POST /v1/rides` cannot change quote intent.
+
+The response has `id: est_*`, `service_type: ride`, `booking_mode`, the bound schedule, the route and stops, the fare range with currency, `fare.source`, `fare.source_version`, `route_source`, `route_source_version`, `availability`, `availability_source`, the expiry, and the environment. `distance_meters` and `duration_seconds` are `null` while no routing source is connected. A quote does not reserve a driver. Missing or invalid pricebook configuration returns `503 pricing_unconfigured`; an unreachable pricing source returns `503 provider_unavailable`.
 
 ### Guest ride creation (requester and passenger are distinct)
 
@@ -148,7 +181,24 @@ For `on_demand`, omit all schedule fields. For `scheduled`, provide `pickup_at` 
 }
 ```
 
-Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server validates phone syntax, consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and state/event URLs. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the test notification sink makes the guest action available for retrieval.
+Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server validates phone syntax, consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and a `booking` block describing what is known about the downstream booking. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the guest notification is queued through the messaging adapter, and while no messaging route is connected the test control plane makes the guest action available for retrieval.
+
+The `booking` block:
+
+```json
+{
+  "booking": {
+    "provider": "bolt",
+    "state": "pending",
+    "provider_booking_id": null,
+    "error_code": null,
+    "submitted_at": null,
+    "last_reconciled_at": null
+  }
+}
+```
+
+`state` is `local` when no downstream system owns the booking, and otherwise one of `pending`, `submitting`, `submitted`, `uncertain`, `failed`, or `reconciled`.
 
 Guest time selection uses `Authorization: GuestAction <single-use-token>`, a required `Idempotency-Key`, and body:
 
@@ -220,7 +270,53 @@ Branch on stable codes, not message text. Cross-app/environment reads are indist
 
 Shared event envelope: `id`, namespaced `type`, UTC `created_at`, `api_version`, `environment`, `resource_type`, resource ID, per-resource `sequence`, and `data` snapshot. State changes use `ride.*` or `delivery.*`; no ambiguous `trip.*` lifecycle. Resource sequences are independent; they do not impose global ordering. Scheduled events include schedule mode and timestamps but exclude guest capability/token and redact/minimize phone data.
 
-Webhook reference: HTTPS endpoint, allowlisted event types or `*`, one-time 256-bit signing secret encrypted at rest, HMAC-SHA256 over ASCII timestamp + `.` + exact raw UTF-8 body bytes; headers include event ID, timestamp, signature, and attempt number. Redirects are not followed; only 2xx within 10 seconds succeeds. At-least-once retries use a documented configurable schedule, jitter and 72-hour cap; duplicates are expected. Per-endpoint/per-resource order is preserved; an earlier delivery must succeed or be dead-lettered before later sequence delivery. PostgreSQL event, delivery and attempt rows are authoritative; Redis is only scheduling/lease support.
+The envelope is serialised **once**, at commit time, into the exact bytes that are delivered. Webhook signatures are computed over those stored bytes, so a signature can never be invalidated by a later re-serialisation that differs in key order or spacing.
+
+### 4.1 Webhook registration
+
+`POST /v1/webhooks` accepts an HTTPS `url` and a non-empty `event_types` array. Event types may be an exact type (`ride.requested`), a group (`ride.*`), or `*`. An unknown event type is rejected with `422 invalid_field`.
+
+The destination URL is validated at registration and re-validated immediately before every delivery:
+
+- the scheme must be `https`;
+- the URL must not contain embedded credentials, a fragment, or a non-standard port;
+- the host must resolve to a publicly routable address — a private, loopback, link-local, multicast, or reserved address is refused.
+
+`WEBHOOK_ALLOW_PRIVATE_TARGETS` relaxes the address check for a local integration harness. The live environment refuses to start with it enabled.
+
+The signing secret is 256 bits, returned once in the `signing_secret` field, and stored encrypted at rest. `POST /v1/webhooks/{id}/rotate-secret` issues a new version and discloses the window during which the previous secret is still accepted (`previous_secret_accepted_until`).
+
+### 4.2 Delivery
+
+Delivery headers:
+
+| Header | Value |
+| --- | --- |
+| `X-Bolt-Event-Id` | The event's public identifier. |
+| `X-Bolt-Event-Type` | The event type. |
+| `X-Bolt-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
+| `X-Bolt-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
+| `X-Bolt-Signature-Version` | The secret version that signed the request. |
+| `X-Bolt-Delivery-Id` | The delivery's public identifier. |
+| `X-Bolt-Attempt` | The attempt number, starting at 1. |
+
+Rules:
+
+- a redirect is a failure; redirects are never followed;
+- only a `2xx` within the configured timeout succeeds;
+- a `3xx` is a failure, not a success;
+- the body is the stored event bytes, byte for byte.
+
+Retries use exponential backoff with bounded jitter, up to `WEBHOOK_MAX_ATTEMPTS` attempts and a `WEBHOOK_DEADLINE_HOURS` deadline. A delivery that exhausts both is **dead-lettered**: it stays inspectable through `GET /v1/webhooks/{id}/deliveries` and can be replayed with
+`POST /v1/webhooks/{id}/deliveries/{delivery_id}/replay`. Replay preserves the event identifier and body and resets the attempt count.
+
+Delivery is **at least once**; duplicates are expected. Per-endpoint, per-resource order is preserved: a later sequence for the same endpoint and resource is held until the earlier one has succeeded or been dead-lettered.
+
+PostgreSQL event, delivery, and attempt rows are authoritative. Redis is not used for webhook scheduling.
+
+### 4.3 The worker never holds a lock while waiting on a remote host
+
+A delivery is claimed in one transaction, the outbound request is performed outside any transaction, and the outcome is recorded in a further transaction. An expired lease is returned to the pending queue so a worker that dies mid-delivery does not strand the delivery.
 
 ## 5. Runtime alignment and policy decisions
 
@@ -231,6 +327,9 @@ Webhook reference: HTTPS endpoint, allowlisted event types or `*`, one-time 256-
 - On-demand, fixed scheduled and flexible-date are distinct ride booking modes; scheduled dispatch is an explicit persisted window. Delivery uses courier-specific resource/status fields and separate courier assignments/locations.
 - `GET /v1/products` exposes `service_type`. The quoted routes separate service schemas. Shared auth, cursor, errors, idempotency, events and webhooks do not merge ride/delivery resources.
 - Service-area policy defines schedule dates/windows, time-zone handling, expiry, dispatch lead, search deadline, cancel/reschedule cutoff, and delivery package limits.
-- There is no external route, availability, price, dispatch, courier, notification, payment, or webhook provider configuration. Current demo products carry fixed test-only pricebook fixtures, marked in responses; route distance and ETA are unavailable and availability is `unconfigured`.
+- **A ride's status is changed by the app, the guest capability, the scheduler, an authorized device, or the downstream provider — and by nothing else.** A `provider` actor appears in the transition history when the owning system reported the change. The local operator command remains a development workflow and never implies a dispatch.
+- **The provider owns the booking.** The local ride is a projection of the downstream booking. A provider-reported status further along the ride's lifecycle advances the local record through the intermediate states, recording each transition, so the two never diverge silently.
+- The local environment has no downstream catalogue, pricing, booking, or messaging route. Demo products carry fixed test-only pricebook fixtures, marked in responses; route distance and ETA are unavailable and availability is `unconfigured`.
+- The live environment requires `RIDE_PROVIDER=bolt`. With no downstream booking system connected, `/v1` mutations in the `live` environment are refused with `403 environment_read_only`.
 
-The `/driver-client` browser integration requires HTTPS except for localhost, explicit user action, browser/OS location permission, an enrolled device, and secure delivery of the short-lived credential. It submits device-reported data; the API cannot verify the sensor source or device integrity. Dispatch and delivery progression require their respective authorized operator or provider workflows.
+The `/driver-client` browser integration requires HTTPS except for localhost, explicit user action, browser/OS location permission, an enrolled device, and secure delivery of the short-lived credential. It submits device-reported data; the API cannot verify the sensor source or device integrity. A reported location is never proof of identity or proof of pickup. Delivery progression requires an authorized courier workflow that does not yet exist.

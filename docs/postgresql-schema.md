@@ -30,14 +30,19 @@ erDiagram
     DELIVERY_QUOTES ||--o| DELIVERIES : consumed_by
     RIDES ||--o{ RIDE_TRANSITIONS : records
     DELIVERIES ||--o{ DELIVERY_TRANSITIONS : records
-    RIDES ||--o| RIDE_DRIVER_ASSIGNMENTS : assigned_by_operator
-    DRIVERS ||--o{ RIDE_DRIVER_ASSIGNMENTS : operator_supplied_summary
+    RIDES ||--o| RIDE_DRIVER_ASSIGNMENTS : assigned_by_operator_or_provider
+    DRIVERS ||--o{ RIDE_DRIVER_ASSIGNMENTS : driver_summary
     RIDE_DRIVER_ASSIGNMENTS ||--o| DRIVER_DEVICE_CREDENTIALS : authorizes
     RIDE_DRIVER_ASSIGNMENTS ||--o{ RIDE_LOCATION_UPDATES : binds
     RIDES ||--o{ RIDE_LOCATION_UPDATES : records
     RIDES ||--o{ RIDE_DRIVER_STATUS_UPDATES : records
     RIDES ||--o{ EVENTS : emits
     DELIVERIES ||--o{ EVENTS : emits
+    EVENTS ||--o{ WEBHOOK_DELIVERIES : fans_out
+    WEBHOOK_ENDPOINTS ||--o{ WEBHOOK_DELIVERIES : receives
+    WEBHOOK_ENDPOINTS ||--o{ WEBHOOK_SECRET_VERSIONS : signs_with
+    WEBHOOK_DELIVERIES ||--o{ WEBHOOK_DELIVERY_ATTEMPTS : attempts
+    RIDES ||--o{ GUEST_ACTIONS : authorizes
     APPLICATION_ENVIRONMENTS ||--o{ IDEMPOTENCY_RECORDS : scopes
     APPLICATION_ENVIRONMENTS ||--o{ OUTBOX_JOBS : schedules
 ```
@@ -46,7 +51,7 @@ The ORM retains legacy courier and assignment tables from an earlier design. The
 
 ## 2.1 Reference relationship diagram
 
-The diagram below presents a broader target/reference schema. Its webhook and courier workflows, legacy entities, and delivery location path are not implemented and are not part of the current ORM.
+The diagram below presents a broader target/reference schema. Its courier lifecycle and delivery location path are not implemented and are not part of the current ORM. Its webhook workflow **is** implemented and is described in §3.7 and §8.
 
 ```mermaid
 erDiagram
@@ -181,6 +186,8 @@ Test notification record (reference only): `id UUID PK`; `public_id TEXT NOT NUL
 
 ### 3.7 Webhooks, event feed, and durable work
 
+The definitions in this section now match the implemented ORM and the migration `b8f2c4d6a1e3`. Two differences from the text below are worth calling out: `events` stores its exact wire bytes in `body_bytes` (the signed payload) alongside `api_version`, and the `webhook_deliveries` row carries `resource_id` and `sequence` so that per-endpoint, per-resource ordering can be enforced without a join.
+
 #### `webhook_endpoints` and `webhook_secrets`
 
 Endpoint: `id UUID PK`; `public_id TEXT NOT NULL UNIQUE` (`whk_`); tenant/environment; `url TEXT NOT NULL`; `description TEXT NULL`; `event_types TEXT[] NOT NULL`; `enabled BOOLEAN NOT NULL`; `current_secret_version_id UUID NULL`; created/updated/disabled timestamps. Composite tenant FK; unique `(id, application_id, environment)`; app list index. Validate HTTPS, DNS/IP public routability and revalidate at delivery; block redirects/private addresses.
@@ -245,25 +252,54 @@ Redis MAY hold atomic rate-limit counters, short-lived credential caches with re
 
 ## 6. Retention, deletion and privacy
 
-Soft-delete/suspend apps; do not cascade-delete ride/delivery history or events. Apply documented retention jobs using a privileged role, with an auditable retention basis. Keep immutable non-PII event IDs/types/sequences only as needed by policy; redact/minimize snapshots and encrypt passenger/sender/recipient contact data. Expired quotes and idempotency records can be purged after their stated retention window. Plaintext guest tokens never persist; an encrypted one-time notification payload may contain the action URL briefly, and its token digest is purged after expiry/revocation policy. Webhook signing ciphertext and delivery excerpts follow explicit key/retention policy. Exact retention durations, erasure obligations, backups, KMS and PII access policy remain deployment decisions; immutability never authorizes indefinite PII retention.
+Soft-delete/suspend apps; do not cascade-delete ride/delivery history or events. Apply documented retention jobs using a privileged role, with an auditable retention basis. Keep immutable non-PII event IDs/types/sequences only as needed by policy; redact/minimize snapshots and encrypt passenger/sender/recipient contact data. Plaintext guest tokens never persist; an encrypted one-time notification payload may contain the action URL briefly, and its token digest is purged after expiry/revocation policy. Webhook signing ciphertext and delivery excerpts follow explicit key/retention policy. Exact retention durations, erasure obligations, backups, KMS and PII access policy remain deployment decisions; immutability never authorizes indefinite PII retention.
+
+### 6.1 Implemented retention policies
+
+Retention is applied by the durable worker through a privileged job, never by a request handler. Every run writes a row to `retention_audit_records` naming the run, the policy, the window, the action taken, and the number of rows affected, so a deletion can always be explained.
+
+| Policy | Action | Default window | What it removes |
+| --- | --- | --- | --- |
+| `guest_actions` | purge | 7 days | Expired guest action capabilities, including their encrypted tokens and keyed digests. |
+| `idempotency_records` | purge | 30 days | Expired idempotency records, which hold the stored copy of the original response. |
+| `request_observations` | purge | 30 days | Request observation rows: environment, source class, route, method, status, latency, and time. No request content or personal identifiers are stored. |
+| `ride_location_updates` | purge | 90 days | Device-reported location observations. This is the most sensitive operational data held. |
+| `event_snapshots` | redact | 365 days | The `data` snapshot and stored wire bytes of old events. The envelope — identifier, type, sequence, time — is kept for audit. |
+
+Deletion never cascades into ride, delivery, transition, or webhook history. The windows are **proposals** until the privacy owner approves them; a live deployment must set every window explicitly, and the service refuses to start if one is unset.
+
+### 6.2 Location data
+
+- A reported location is never treated as proof of identity or proof of pickup.
+- Device observation time and server receipt time are stored separately. The API trusts the submitted coordinates and cannot attest to the sensor origin or to device integrity.
+- The accuracy ceiling is an *observation-acceptance* limit, not a distance requirement. Any future pickup or drop-off confirmation must use a separate, stricter rule and cannot rely on location alone.
+- Location observations are purged on the configured window and are never written to request logs or metrics.
+
+### 6.3 Still unresolved
+
+Backup retention, replica and archive handling, regional data residency, key custody for the encryption keys, and the operator access policy for passenger data are deployment decisions that have not been made. They are listed in [`bolt-integration-contract.md`](bolt-integration-contract.md) §6 and §7.
 
 ## 7. Open assumptions
 
-- No external fare, route, dispatch, availability, courier assignment, notification, or payment provider is configured.
-- Demo product pricebooks are fixed `test_fixture` amounts. Runtime quotes have nullable distance/ETA and provenance columns; requests without valid pricebook configuration fail with `pricing_unconfigured`.
-- No routing, dispatch, courier, messaging, payment, or webhook provider credentials/adapters exist. The worker handles flexible booking selection/expiry only; all delivery requests remain pending until a future authorized courier workflow exists.
+- The catalogue, pricing, availability, booking, and messaging adapters are implemented against the **proposed** contract in [`bolt-integration-contract.md`](bolt-integration-contract.md). No Bolt system is connected and no contract has been approved.
+- Demo product pricebooks are fixed `test_fixture` amounts. Runtime quotes carry the price and route source and version; a request without a valid pricebook configuration fails with `pricing_unconfigured`.
+- The worker handles flexible-booking scheduling and expiry, downstream booking submission and reconciliation, webhook delivery, and retention. All delivery requests remain pending until a future authorized courier workflow exists.
 - Device-reported location requires an enrolled device, OS/browser permission, HTTPS except localhost, an explicit device action, and an authorized ride assignment. Browser/OS geolocation may use GPS, Wi-Fi, or other sources; the server trusts the submitted values and does not verify device or sensor integrity. Device observation and server receipt times are persisted separately.
-- Request metrics retain a timestamped observation (environment, source class, route endpoint, method, status and latency) without request content or personal identifiers. Retention and aggregation/cleanup policy still require deployment decisions.
-- Credential rotation, production key management, webhook delivery, courier operations, provider failure metrics, retention jobs and formal operator identity/authorization remain unresolved implementation work.
+- Request metrics retain a timestamped observation (environment, source class, route endpoint, method, status and latency) without request content or personal identifiers.
+- Credential rotation, production key management, and formal operator identity/authorization remain unresolved implementation work.
 
 ## 8. Runtime migration and ORM boundary
 
-The target design above is broader than deployed ORM tables; it must not be read as implemented functionality. Current Alembic/ORM persistence includes applications, environment grants, scopes/credentials, products, separate quotes and rides/deliveries, transition histories, guest actions, operator-created ride driver summaries/assignments, short-lived device credentials, append-only device-reported location observations, immutable events, idempotency records, outbox jobs, request observations, and idempotent device status updates. Tenant/environment composite constraints and quote/resource uniqueness are used where modeled.
+The target design above is broader than deployed ORM tables; it must not be read as implemented functionality. Current Alembic/ORM persistence includes applications, environment grants, scopes/credentials, products, separate quotes and rides/deliveries, transition histories, guest actions, operator-created and provider-supplied ride driver summaries/assignments, short-lived device credentials, append-only device-reported location observations, immutable events with their exact wire bytes, idempotency records, outbox jobs, request observations, idempotent device status updates, webhook endpoints and secret versions, webhook deliveries and attempts, downstream provider call outcomes, and the retention audit trail. Tenant/environment composite constraints and quote/resource uniqueness are used where modeled.
 
-Migration `b4f20d6a9c11` adds nullable route/ETA columns and `pricing_source`/`routing_source` to quote and resource rows; persists driver-summary source and device-report provenance; removes delivery quote scenario and guest-notification simulation storage; removes test-only database constraints on device credentials/reports; creates `ride_driver_status_updates` and `request_observations`. Migration `c6e81a7b4d20` renames location provenance from `driver_device_gps` to `driver_device_reported`; this is descriptive metadata, not verification of GPS or device integrity. No migration connects a provider. Existing legacy driver fixture flags and discarded generated location snapshots remain as described by prior migrations.
+Migration `b4f20d6a9c11` adds nullable route/ETA columns and `pricing_source`/`routing_source` to quote and resource rows; persists driver-summary source and device-report provenance; removes delivery quote scenario and guest-notification simulation storage; removes test-only database constraints on device credentials/reports; creates `ride_driver_status_updates` and `request_observations`. Migration `c6e81a7b4d20` renames location provenance from `driver_device_gps` to `driver_device_reported`; this is descriptive metadata, not verification of GPS or device integrity.
 
-`products.capabilities.pricebook` is operator configuration with integer minor-unit `minimum_minor`/`maximum_minor` and source `operator_configured` or `test_fixture`. Demo products use `test_fixture` prices. No route provider is configured. `products` returns `availability: unconfigured` until an authorized dispatch source is added.
+Migration `b8f2c4d6a1e3` adds the downstream booking reconciliation columns (`booking_provider`, `booking_state`, `provider_booking_id`, `booking_error_code`, `booking_submitted_at`, `booking_reconcile_attempts`, `booking_last_reconciled_at`), the price and route source versions on quotes and resources, the `api_version` and `body_bytes` columns on `events`, the guest notification status columns, the webhook endpoint/secret/delivery/attempt tables, the provider call outcome table, and the retention audit table. It also **removes the leftover `deliveries.scenario` column**: the earlier migration `b4f20d6a9c11` dropped that column from `delivery_quotes` but not from `deliveries`, leaving deployed databases with a column the runtime contract says does not exist. No migration connects a provider.
 
-`ride_driver_status_updates` stores retry UUID, ride, assignment, credential, target state and server occurrence timestamp; uniqueness on `(device_credential_id, update_id)` makes status retries safe. `request_observations` stores environment, coarse source (`application`, `driver_device`, `public`, `unknown`), Flask route endpoint, method, status, latency in milliseconds and occurrence timestamp. Metrics derive from these PostgreSQL rows, current pending outbox rows, accepted device-reported location observations, and ride transitions. Counts and averages filtered to the configured rolling window are gauges, not monotonic counters; request errors count HTTP status `400+`. Driver assignment transition counts describe persisted operator/device-reported assignments, not dispatch outcomes. Redis remains limited to rate-limit counters.
+`products.capabilities.pricebook` is operator configuration with integer minor-unit `minimum_minor`/`maximum_minor` and source `operator_configured` or `test_fixture`. Demo products use `test_fixture` prices. `products` returns `availability: unconfigured` until a downstream catalogue is connected.
 
-The wider target design's courier lifecycle assignment/location, webhook endpoint/delivery/attempt, and retention records are not currently implemented. PostgreSQL remains authoritative for all implemented application state and history.
+`ride_driver_status_updates` stores retry UUID, ride, assignment, credential, target state and server occurrence timestamp; uniqueness on `(device_credential_id, update_id)` makes status retries safe. `request_observations` stores environment, coarse source (`application`, `driver_device`, `public`, `unknown`), Flask route endpoint, method, status, latency in milliseconds and occurrence timestamp. Metrics derive from these PostgreSQL rows, current pending outbox rows, accepted device-reported location observations, ride transitions, provider call outcomes, ride booking reconciliation state, and webhook delivery status. Counts and averages filtered to the configured rolling window are gauges, not monotonic counters; request errors count HTTP status `400+`. Driver assignment transition counts describe persisted assignments, not dispatch outcomes. Redis remains limited to rate-limit counters.
+
+`provider_call_outcomes` records one row per downstream call — provider, operation, resource, environment, idempotency key, attempt, status, safe error code, and the downstream booking identifier when one is known. It is the evidence used to reconcile a booking and to measure downstream failure rates.
+
+The wider target design's courier lifecycle assignment/location is not currently implemented. PostgreSQL remains authoritative for all implemented application state and history.

@@ -17,7 +17,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from bolt_sandbox.auth import credential_digest
-from bolt_sandbox.config import Config
+from bolt_sandbox.config import Config, validate_configuration
 from bolt_sandbox.driver_devices import enroll_device_for_ride
 from bolt_sandbox.db import (
     ApiCredential,
@@ -27,14 +27,17 @@ from bolt_sandbox.db import (
     Base,
     CredentialScope,
     Product,
+    ProviderCallOutcome,
     RequestObservation,
     OutboxJob,
-    RideLocationUpdate,
     Ride,
+    RideLocationUpdate,
     RideTransition,
+    WebhookDelivery,
     utcnow,
 )
 from bolt_sandbox.errors import register_error_handlers
+from bolt_sandbox.providers import build_providers
 from sqlalchemy.orm import Session
 
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -43,6 +46,7 @@ _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     app = Flask(__name__)
     app.config.update(Config.from_mapping(overrides))
+    validate_configuration(app.config)
 
     engine: Engine = create_engine(
         app.config["DATABASE_URL"],
@@ -63,6 +67,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     )
     app.extensions["database_engine"] = engine
     app.extensions["redis_client"] = redis_client
+    app.extensions["providers"] = build_providers(app.config)
     if app.config.get("AUTO_CREATE_SCHEMA"):
         Base.metadata.create_all(engine)
 
@@ -135,8 +140,19 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
             "# TYPE ride_assignment_transitions_in_window gauge",
             "# HELP dispatch_provider_configured Whether a dispatch provider adapter is configured.",
             "# TYPE dispatch_provider_configured gauge",
-            'dispatch_provider_configured{service="ride",source="configuration"} 0',
+            f'dispatch_provider_configured{{service="ride",source="configuration"}} '
+            f"{1 if app.extensions['providers'].booking_is_external else 0}",
             'dispatch_provider_configured{service="delivery",source="configuration"} 0',
+            "# HELP provider_call_total Recorded downstream provider calls in the configured rolling window.",
+            "# TYPE provider_call_total gauge",
+            "# HELP provider_call_failures_total Recorded downstream provider calls that did not succeed.",
+            "# TYPE provider_call_failures_total gauge",
+            "# HELP ride_booking_state Rides by downstream booking reconciliation state.",
+            "# TYPE ride_booking_state gauge",
+            "# HELP webhook_deliveries Queued webhook deliveries by status.",
+            "# TYPE webhook_deliveries gauge",
+            "# HELP webhook_delivery_oldest_pending_age_seconds Age of the oldest pending webhook delivery.",
+            "# TYPE webhook_delivery_oldest_pending_age_seconds gauge",
         ]
         with Session(engine) as session:
             observations = session.execute(
@@ -208,6 +224,60 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
                     lines.append(
                         f'ride_assignment_transitions_in_window{{environment="{environment}",actor="{actor}",source="persisted_transition",window_seconds="{app.config["METRICS_WINDOW_SECONDS"]}"}} {count}'
                     )
+
+            provider_calls = session.execute(
+                select(
+                    ProviderCallOutcome.provider,
+                    ProviderCallOutcome.operation,
+                    ProviderCallOutcome.status,
+                    func.count(),
+                )
+                .where(ProviderCallOutcome.created_at >= cutoff)
+                .group_by(
+                    ProviderCallOutcome.provider,
+                    ProviderCallOutcome.operation,
+                    ProviderCallOutcome.status,
+                )
+            ).all()
+            for provider, operation, status, count in provider_calls:
+                labels = (
+                    f'provider="{provider}",operation="{operation}",status="{status}",'
+                    f'window_seconds="{app.config["METRICS_WINDOW_SECONDS"]}"'
+                )
+                lines.append(f"provider_call_total{{{labels}}} {count}")
+                if status not in {"succeeded"}:
+                    lines.append(f"provider_call_failures_total{{{labels}}} {count}")
+
+            booking_states = session.execute(
+                select(Ride.environment, Ride.booking_state, func.count())
+                .group_by(Ride.environment, Ride.booking_state)
+            ).all()
+            for environment, booking_state, count in booking_states:
+                lines.append(
+                    f'ride_booking_state{{environment="{environment}",state="{booking_state}"}} {count}'
+                )
+
+            webhook_counts = session.execute(
+                select(WebhookDelivery.environment, WebhookDelivery.status, func.count())
+                .group_by(WebhookDelivery.environment, WebhookDelivery.status)
+            ).all()
+            for environment, status, count in webhook_counts:
+                lines.append(
+                    f'webhook_deliveries{{environment="{environment}",status="{status}"}} {count}'
+                )
+            oldest_pending = session.execute(
+                select(WebhookDelivery.environment, func.min(WebhookDelivery.next_attempt_at))
+                .where(WebhookDelivery.status.in_(("pending", "in_progress")))
+                .group_by(WebhookDelivery.environment)
+            ).all()
+            for environment, oldest in oldest_pending:
+                if oldest is None:
+                    continue
+                value = oldest.replace(tzinfo=timezone.utc) if oldest.tzinfo is None else oldest
+                age = max(0.0, (now - value).total_seconds())
+                lines.append(
+                    f'webhook_delivery_oldest_pending_age_seconds{{environment="{environment}"}} {age:.3f}'
+                )
         return Response("\n".join(lines) + "\n", content_type="text/plain; version=0.0.4")
 
     @app.get("/health/live")
@@ -263,6 +333,8 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
             "deliveries:read",
             "deliveries:write",
             "events:read",
+            "webhooks:read",
+            "webhooks:write",
         }
         app_row = Application(public_id=f"app_{secrets.token_urlsafe(12)}", display_name="Synthetic demo application")
         app_public_id = app_row.public_id
@@ -399,7 +471,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
         """Process one due lifecycle job."""
         from bolt_sandbox.worker import process_one
 
-        click.echo("processed" if process_one(engine) else "idle")
+        click.echo("processed" if process_one(engine, app.extensions["providers"]) else "idle")
 
     @app.cli.command("worker")
     @click.option("--poll-interval", type=click.FloatRange(min=0.05), default=0.5)
@@ -408,7 +480,38 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
         """Run the durable lifecycle worker until interrupted."""
         from bolt_sandbox.worker import run_worker
 
-        run_worker(engine, poll_interval=poll_interval)
+        run_worker(
+            engine,
+            poll_interval=poll_interval,
+            providers=app.extensions["providers"],
+            retention_interval=float(app.config["RETENTION_RUN_INTERVAL_SECONDS"]),
+        )
+
+    @app.cli.command("retention-run")
+    @with_appcontext
+    def retention_run():
+        """Apply the retention and deletion policies and report the result."""
+        from bolt_sandbox.worker import run_retention_for_all_environments
+
+        results = run_retention_for_all_environments(engine)
+        if not results:
+            click.echo("no retention policies applied")
+            return
+        for result in results:
+            click.echo(
+                f"{result.action} {result.affected_rows} {result.resource_type} "
+                f"(policy {result.policy}, {result.retention_days} days)"
+            )
+
+    @app.cli.command("provider-status")
+    @with_appcontext
+    def provider_status():
+        """Report the configured downstream adapters."""
+        providers = app.extensions["providers"]
+        click.echo(f"provider: {providers.name}")
+        click.echo(f"external booking system: {providers.booking_is_external}")
+        click.echo(f"external messaging: {providers.notifications_are_external}")
+        click.echo(f"delivery surface enabled: {app.config['DELIVERY_SURFACE_ENABLED']}")
 
     from bolt_sandbox.api import api
 

@@ -182,7 +182,9 @@ class RideEstimate(Base):
     fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
+    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
+    routing_source_version: Mapped[str | None] = mapped_column(String(80))
     policy_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -223,7 +225,9 @@ class DeliveryQuote(Base):
     fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
+    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
+    routing_source_version: Mapped[str | None] = mapped_column(String(80))
     policy_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -300,11 +304,32 @@ class Ride(Base):
     fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
+    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
+    routing_source_version: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     terminal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Downstream booking reconciliation. "local" means no downstream system owns
+    # the booking and the local record is authoritative. "pending" means the
+    # booking was accepted locally and still has to be submitted downstream.
+    # "uncertain" means the submission may or may not have been committed and
+    # must be reconciled before another booking is attempted.
+    booking_provider: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="sandbox", server_default=text("'sandbox'")
+    )
+    booking_state: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="local", server_default=text("'local'")
+    )
+    provider_booking_id: Mapped[str | None] = mapped_column(String(128))
+    booking_error_code: Mapped[str | None] = mapped_column(String(80))
+    booking_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    booking_reconcile_attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"), nullable=False
+    )
+    booking_last_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Driver(Base):
@@ -316,7 +341,7 @@ class Driver(Base):
             ["application_environments.application_id", "application_environments.environment"],
             ondelete="RESTRICT",
         ),
-        CheckConstraint("source IN ('operator_provided', 'test_fixture')", name="ck_driver_source"),
+        CheckConstraint("source IN ('operator_provided', 'provider_supplied', 'test_fixture')", name="ck_driver_source"),
         Index("ix_drivers_tenant", "application_id", "environment"),
     )
 
@@ -502,7 +527,9 @@ class Delivery(Base):
     fare_maximum: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     pricing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="operator_pricebook")
+    pricing_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
+    routing_source_version: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -579,6 +606,11 @@ class GuestAction(Base):
         Integer, default=1, server_default=text("1"), nullable=False
     )
     retrieved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notification_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_sent", server_default=text("'not_sent'")
+    )
+    notification_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notification_error_code: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -630,7 +662,9 @@ class Event(Base):
     resource_id: Mapped[str] = mapped_column(String(64), nullable=False)
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    api_version: Mapped[str] = mapped_column(String(8), nullable=False, default="v1")
     data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    body_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -711,6 +745,182 @@ class RequestObservation(Base):
     status_code: Mapped[int] = mapped_column(Integer, nullable=False)
     latency_ms: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class WebhookEndpoint(Base):
+    __tablename__ = "webhook_endpoints"
+    __table_args__ = (
+        UniqueConstraint("public_id", name="uq_webhook_endpoint_public"),
+        UniqueConstraint("id", "application_id", "environment", name="uq_webhook_endpoint_tenant"),
+        ForeignKeyConstraint(
+            ["application_id", "environment"],
+            ["application_environments.application_id", "application_environments.environment"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("environment IN ('test', 'live')", name="ck_webhook_endpoint_environment"),
+        Index("ix_webhook_endpoints_tenant", "application_id", "environment"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    public_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    url: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(160))
+    event_types: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class WebhookSecretVersion(Base):
+    __tablename__ = "webhook_secret_versions"
+    __table_args__ = (
+        UniqueConstraint("endpoint_id", "version", name="uq_webhook_secret_version"),
+        UniqueConstraint("id", "application_id", "environment", name="uq_webhook_secret_tenant"),
+        ForeignKeyConstraint(
+            ["endpoint_id", "application_id", "environment"],
+            ["webhook_endpoints.id", "webhook_endpoints.application_id", "webhook_endpoints.environment"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("version > 0", name="ck_webhook_secret_version"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    endpoint_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    secret_ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    accept_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WebhookDelivery(Base):
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        UniqueConstraint("public_id", name="uq_webhook_delivery_public"),
+        UniqueConstraint("endpoint_id", "event_id", name="uq_webhook_delivery_endpoint_event"),
+        UniqueConstraint("id", "application_id", "environment", name="uq_webhook_delivery_tenant"),
+        ForeignKeyConstraint(
+            ["endpoint_id", "application_id", "environment"],
+            ["webhook_endpoints.id", "webhook_endpoints.application_id", "webhook_endpoints.environment"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["event_id"],
+            ["events.id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'in_progress', 'succeeded', 'dead_lettered', 'cancelled')",
+            name="ck_webhook_delivery_status",
+        ),
+        Index("ix_webhook_deliveries_due", "status", "next_attempt_at"),
+        Index("ix_webhook_deliveries_ordering", "endpoint_id", "resource_id", "sequence"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    public_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    endpoint_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    first_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    succeeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dead_lettered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    secret_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    last_http_status: Mapped[int | None] = mapped_column(Integer)
+    last_error_code: Mapped[str | None] = mapped_column(String(80))
+    response_excerpt: Mapped[str | None] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class WebhookDeliveryAttempt(Base):
+    __tablename__ = "webhook_delivery_attempts"
+    __table_args__ = (
+        UniqueConstraint("delivery_id", "attempt_number", name="uq_webhook_attempt_number"),
+        ForeignKeyConstraint(
+            ["delivery_id"],
+            ["webhook_deliveries.id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("attempt_number > 0", name="ck_webhook_attempt_number"),
+        CheckConstraint(
+            "outcome IN ('in_progress', 'succeeded', 'http_error', 'timeout', 'connection_error', 'invalid_response')",
+            name="ck_webhook_attempt_outcome",
+        ),
+        Index("ix_webhook_attempts_delivery", "delivery_id", "attempt_number"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    delivery_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False, default="in_progress")
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    response_excerpt: Mapped[str | None] = mapped_column(String(512))
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    secret_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+
+class RetentionAuditRecord(Base):
+    __tablename__ = "retention_audit_records"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('purge', 'redact', 'skip')",
+            name="ck_retention_audit_action",
+        ),
+        Index("ix_retention_audit_run", "occurred_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    policy: Mapped[str] = mapped_column(String(64), nullable=False)
+    retention_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    affected_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ProviderCallOutcome(Base):
+    """One row per downstream call, for reconciliation and failure metrics."""
+
+    __tablename__ = "provider_call_outcomes"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", "attempt", name="uq_provider_call_idempotency"),
+        Index("ix_provider_calls_resource", "resource_id", "created_at"),
+        Index("ix_provider_calls_status", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(24), nullable=False)
+    operation: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(64))
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(80))
+    external_booking_id: Mapped[str | None] = mapped_column(String(128))
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 def create_schema(engine) -> None:

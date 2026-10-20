@@ -34,6 +34,8 @@ from bolt_sandbox.db import (
     RideEstimate,
     RideLocationUpdate,
     RideTransition,
+    WebhookDelivery,
+    WebhookEndpoint,
     utcnow,
 )
 from bolt_sandbox.delivery_states import (
@@ -43,6 +45,12 @@ from bolt_sandbox.delivery_states import (
     validate_delivery_transition,
 )
 from bolt_sandbox.errors import ApiError
+from bolt_sandbox.providers import (
+    PricingRequest,
+    ProviderError,
+    service_product_from_row,
+)
+from bolt_sandbox.providers.sandbox import pricebook_from_capabilities
 from bolt_sandbox.repository import (
     claim_idempotency,
     complete_idempotency,
@@ -58,6 +66,12 @@ from bolt_sandbox.ride_states import (
     RideStatus,
     initial_ride_status,
     validate_ride_transition,
+)
+from bolt_sandbox.webhook_service import (
+    create_endpoint,
+    current_secret_version,
+    queue_replay,
+    rotate_secret,
 )
 
 api = Blueprint("api", __name__, url_prefix="/v1")
@@ -113,28 +127,24 @@ def _point(value: Any, field: str) -> dict[str, Any]:
 
 
 def _operator_pricebook(product: Product) -> tuple[int, int, str]:
-    pricebook = product.capabilities.get("pricebook")
-    if not isinstance(pricebook, dict):
+    try:
+        return pricebook_from_capabilities(product.capabilities, product.environment)
+    except ProviderError as error:
+        raise error.to_api_error() from error
+
+
+def _providers():
+    return current_app.extensions["providers"]
+
+
+def _require_delivery_surface() -> None:
+    """Refuse the deferred parcel-delivery surface when it is out of service."""
+    if not current_app.config.get("DELIVERY_SURFACE_ENABLED", True):
         raise ApiError(
-            503,
-            "pricing_unconfigured",
-            "No operator-configured pricebook is available for this product.",
+            403,
+            "delivery_surface_deferred",
+            "The parcel-delivery surface is not part of the current release.",
         )
-    minimum = pricebook.get("minimum_minor")
-    maximum = pricebook.get("maximum_minor")
-    source = pricebook.get("source")
-    if (
-        isinstance(minimum, bool)
-        or not isinstance(minimum, int)
-        or isinstance(maximum, bool)
-        or not isinstance(maximum, int)
-        or minimum < 0
-        or maximum < minimum
-        or source not in {"operator_configured", "test_fixture"}
-        or (source == "test_fixture" and product.environment != "test")
-    ):
-        raise ApiError(503, "pricing_unconfigured", "The product pricebook configuration is invalid.")
-    return minimum, maximum, source
 
 
 def _get_product(session: Session, public_id: Any, service_type: str, environment: str) -> Product:
@@ -281,11 +291,20 @@ def _ride_data(ride: Ride) -> dict[str, Any]:
             "maximum": ride.fare_maximum,
             "currency": ride.currency,
             "source": ride.pricing_source,
+            "source_version": ride.pricing_source_version,
         },
         "route": {
             "distance_meters": None,
             "duration_seconds": None,
             "source": ride.routing_source,
+        },
+        "booking": {
+            "provider": ride.booking_provider,
+            "state": ride.booking_state,
+            "provider_booking_id": ride.provider_booking_id,
+            "error_code": ride.booking_error_code,
+            "submitted_at": _timestamp(ride.booking_submitted_at),
+            "last_reconciled_at": _timestamp(ride.booking_last_reconciled_at),
         },
         "environment": ride.environment,
         "created_at": _timestamp(ride.created_at),
@@ -480,15 +499,62 @@ def _decode_ride_cursor(cursor: str, principal: Principal) -> tuple[datetime, st
         raise ApiError(400, "invalid_cursor", "The ride cursor is invalid for this application.") from error
 
 
-def _mutation(view):
-    @wraps(view)
-    def wrapped(*args, **kwargs):
-        if request.method in {"POST", "PATCH", "DELETE"} and request.path.startswith("/v1/"):
-            principal = getattr(g, "principal", None)
-            if principal is not None and principal.environment != "test":
-                raise ApiError(403, "environment_read_only", "Mutations are disabled outside the test environment.")
-        return view(*args, **kwargs)
-    return wrapped
+def _mutation(view=None, *, requires_downstream: bool = True):
+    """Guard live mutations.
+
+    A deployment that has no downstream booking system must not appear to
+    accept real bookings: the local record would be the only one, and it
+    would silently diverge from whatever actually dispatched the ride. Live
+    business mutations are therefore only served when a downstream system owns
+    the booking.
+
+    Administrative routes — webhook registration, credential management — do
+    not create business state and pass ``requires_downstream=False``.
+    """
+
+    def decorate(target):
+        @wraps(target)
+        def wrapped(*args, **kwargs):
+            if request.method in {"POST", "PATCH", "DELETE"} and request.path.startswith("/v1/"):
+                principal = getattr(g, "principal", None)
+                if principal is not None and principal.environment != "test" and requires_downstream:
+                    providers = current_app.extensions.get("providers")
+                    if providers is None or not providers.booking_is_external:
+                        raise ApiError(
+                            403,
+                            "environment_read_only",
+                            "Live mutations require a connected downstream booking system.",
+                        )
+            return target(*args, **kwargs)
+
+        return wrapped
+
+    if view is not None:
+        return decorate(view)
+    return decorate
+
+
+def _catalogue_availability() -> dict[str, dict[str, str]]:
+    """Look up live availability from the downstream catalogue, if connected.
+
+    A failure to reach the catalogue does not fabricate availability: the
+    products are reported as unavailable with the failure recorded.
+    """
+    providers = _providers()
+    if providers.name == "sandbox":
+        return {}
+    try:
+        catalogue = providers.catalogue.list_ride_products(current_app.config["ENVIRONMENT"])
+    except ProviderError as error:
+        current_app.logger.warning("Catalogue lookup failed: %s", error)
+        return {}
+    return {
+        product.external_id: {
+            "availability": product.availability,
+            "availability_source": product.availability_source,
+        }
+        for product in catalogue
+    }
 
 
 @api.get("/products")
@@ -504,6 +570,8 @@ def list_products():
         limit = min(max(int(limit_text), 1), 100)
     except ValueError as error:
         raise ApiError(422, "invalid_field", "limit must be an integer.", field="limit") from error
+    delivery_enabled = bool(current_app.config.get("DELIVERY_SURFACE_ENABLED", True))
+    availability_map = _catalogue_availability()
     with Session(current_app.extensions["database_engine"]) as session:
         query = select(Product).where(
             Product.environment == principal.environment,
@@ -511,6 +579,8 @@ def list_products():
         )
         if service_type:
             query = query.where(Product.service_type == service_type)
+        elif not delivery_enabled:
+            query = query.where(Product.service_type == "ride")
         if cursor:
             last_id = _decode_product_cursor(cursor, principal, service_type)
             query = query.where(Product.public_id > last_id)
@@ -525,8 +595,12 @@ def list_products():
                 "capabilities": p.capabilities,
                 "service_area": {"timezone": p.timezone_name},
                 "currency": p.currency,
-                "availability": "unconfigured",
-                "availability_source": "no_dispatch_provider",
+                "availability": availability_map.get(
+                    p.public_id, {"availability": "unconfigured", "availability_source": "no_dispatch_provider"}
+                )["availability"],
+                "availability_source": availability_map.get(
+                    p.public_id, {"availability": "unconfigured", "availability_source": "no_dispatch_provider"}
+                )["availability_source"],
                 "environment": p.environment,
             }
             for p in products
@@ -588,6 +662,25 @@ def list_events():
     return jsonify({"data": data, "has_more": has_more, "next_cursor": next_cursor})
 
 
+@api.get("/events/<string:event_id>")
+@require_scope("events:read")
+def get_event(event_id: str):
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        event = session.scalar(
+            select(Event).where(
+                Event.public_id == event_id,
+                Event.application_id == principal.application_id,
+                Event.environment == principal.environment,
+            )
+        )
+        if event is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        from bolt_sandbox.events import envelope_for_row
+
+        return jsonify(_response_body(envelope_for_row(event)))
+
+
 @api.post("/ride-estimates")
 @require_scope("ride_estimates:write")
 @_mutation
@@ -643,7 +736,24 @@ def create_ride_estimate():
                 elif mode == RideMode.FLEXIBLE_DATE:
                     booked_date = _date(body["booked_local_date"], "booked_local_date")
                     _validate_flexible_date(booked_date, timezone_name, product)
-                minimum, maximum, pricing_source = _operator_pricebook(product)
+                try:
+                    estimate = _providers().pricing.estimate_ride(
+                        PricingRequest(
+                            product=service_product_from_row(product),
+                            booking_mode=mode.value,
+                            pickup=pickup,
+                            dropoff=dropoff,
+                            stops=normalized_stops,
+                            pickup_at=pickup_at,
+                            booked_local_date=booked_date.isoformat() if booked_date else None,
+                            timezone_name=timezone_name,
+                        )
+                    )
+                except ProviderError as error:
+                    raise error.to_api_error() from error
+                minimum = estimate.fare.minimum_minor
+                maximum = estimate.fare.maximum_minor
+                pricing_source = estimate.fare.source
                 quote = RideEstimate(
                     public_id=new_public_id("est"),
                     application_id=principal.application_id,
@@ -656,13 +766,15 @@ def create_ride_estimate():
                     pickup=pickup,
                     dropoff=dropoff,
                     stops=normalized_stops,
-                    distance_meters=None,
-                    duration_seconds=None,
+                    distance_meters=estimate.route.distance_meters,
+                    duration_seconds=estimate.route.duration_seconds,
                     fare_minimum=minimum,
                     fare_maximum=maximum,
-                    currency=product.currency,
+                    currency=estimate.fare.currency,
                     pricing_source=pricing_source,
-                    routing_source="unconfigured",
+                    pricing_source_version=estimate.fare.source_version,
+                    routing_source=estimate.route.source,
+                    routing_source_version=estimate.route.source_version,
                     expires_at=utcnow() + timedelta(
                         seconds=int(product.capabilities.get("synthetic_policy", {}).get("quote_ttl_seconds", 300))
                     ),
@@ -679,14 +791,18 @@ def create_ride_estimate():
                     "pickup": quote.pickup,
                     "dropoff": quote.dropoff,
                     "stops": quote.stops,
-                    "distance_meters": None,
-                    "duration_seconds": None,
+                    "distance_meters": quote.distance_meters,
+                    "duration_seconds": quote.duration_seconds,
                     "route_source": quote.routing_source,
+                    "route_source_version": quote.routing_source_version,
+                    "availability": estimate.availability,
+                    "availability_source": estimate.availability_source,
                     "fare": {
                         "minimum": minimum,
                         "maximum": maximum,
                         "currency": quote.currency,
                         "source": quote.pricing_source,
+                        "source_version": quote.pricing_source_version,
                     },
                     "expires_at": _timestamp(quote.expires_at),
                     "environment": quote.environment,
@@ -707,6 +823,7 @@ def create_ride_estimate():
 @require_scope("delivery_quotes:write")
 @_mutation
 def create_delivery_quote():
+    _require_delivery_surface()
     body = _json_object()
     if "scenario" in body:
         raise ApiError(422, "invalid_field", "Synthetic delivery scenarios are not accepted by the API.", field="scenario")
@@ -842,6 +959,7 @@ def create_ride():
             else:
                 quote = consume_quote(session, RideEstimate, estimate_public_id, principal)
                 now = utcnow()
+                providers = _providers()
                 status = initial_ride_status(RideMode(quote.booking_mode))
                 policy_window = int(session.get(Product, quote.product_id).capabilities.get("synthetic_policy", {}).get("flexible_booking_expiry_hours", 24))
                 ride = Ride(
@@ -868,7 +986,11 @@ def create_ride():
                     fare_maximum=quote.fare_maximum,
                     currency=quote.currency,
                     pricing_source=quote.pricing_source,
+                    pricing_source_version=quote.pricing_source_version,
                     routing_source=quote.routing_source,
+                    routing_source_version=quote.routing_source_version,
+                    booking_provider=providers.name,
+                    booking_state="pending" if providers.booking_is_external else "local",
                 )
                 session.add(ride)
                 session.flush()
@@ -881,6 +1003,19 @@ def create_ride():
                     "flexible_date": "ride.flexible_booking_open",
                 }[ride.booking_mode]
                 emit_event(session, principal=principal, resource_type="ride", resource_id=ride.public_id, sequence=sequence, event_type=event_type, data=_ride_event_data(ride))
+                if providers.booking_is_external and ride.booking_mode != "flexible_date":
+                    # A flexible-date ride has no pickup time yet. It is
+                    # submitted downstream once the guest has chosen one.
+                    schedule_job(
+                        session,
+                        principal=principal,
+                        job_type="submit_ride_booking",
+                        payload={
+                            "ride_id": ride.public_id,
+                            "expected_version": ride.version,
+                        },
+                        dedupe_key=f"ride:{ride.public_id}:booking-submit",
+                    )
                 if ride.booking_mode == "flexible_date":
                     token = secrets.token_urlsafe(36)
                     action = GuestAction(
@@ -892,15 +1027,29 @@ def create_ride():
                         token_ciphertext=encrypt(token),
                         expires_at=ride.booking_expires_at,
                         created_by_generation=ride.schedule_generation,
+                        notification_status="queued" if providers.notifications_are_external else "not_sent",
                     )
                     session.add(action)
                     session.flush()
                     notification_id = action.notification_public_id
                     schedule_job(session, principal=principal, job_type="expire_flexible_booking", payload={"ride_id": ride.public_id, "expected_version": ride.version, "expected_generation": ride.schedule_generation}, dedupe_key=f"ride:{ride.public_id}:expire", run_at=ride.booking_expires_at)
+                    if providers.notifications_are_external:
+                        schedule_job(
+                            session,
+                            principal=principal,
+                            job_type="deliver_guest_notification",
+                            payload={
+                                "ride_id": ride.public_id,
+                                "notification_id": notification_id,
+                            },
+                            dedupe_key=f"ride:{ride.public_id}:notify:{ride.schedule_generation}",
+                        )
                 response_data = _ride_data(ride)
                 if notification_id is not None:
                     response_data["guest_notification_id"] = notification_id
-                    response_data["guest_notification_status"] = "not_sent"
+                    response_data["guest_notification_status"] = (
+                        "queued" if providers.notifications_are_external else "not_sent"
+                    )
                 response_body = _response_body(response_data)
                 complete_idempotency(record, 202, response_body)
                 replay = (202, response_body)
@@ -1425,6 +1574,21 @@ def cancel_ride(ride_id: str):
                 ride.terminal_at = now
                 ride.version += 1
                 ride.event_sequence += 1
+                providers = _providers()
+                if providers.booking_is_external:
+                    # The local record reflects the requester's intent; the
+                    # owning system is told separately and durably.
+                    ride.booking_state = "cancelling"
+                    schedule_job(
+                        session,
+                        principal=principal,
+                        job_type="cancel_ride_booking",
+                        payload={
+                            "ride_id": ride.public_id,
+                            "expected_version": ride.version,
+                        },
+                        dedupe_key=f"ride:{ride.public_id}:booking-cancel",
+                    )
                 session.query(GuestAction).filter(
                     GuestAction.ride_id == ride.id,
                     GuestAction.consumed_at.is_(None),
@@ -1524,11 +1688,23 @@ def reschedule_ride(ride_id: str):
                         token_ciphertext=encrypt(token),
                         expires_at=ride.booking_expires_at,
                         created_by_generation=ride.schedule_generation + 1,
+                        notification_status="queued" if _providers().notifications_are_external else "not_sent",
                     )
                     session.add(new_action)
                     session.flush()
                     notification_id = new_action.notification_public_id
                     event_type = "ride.flexible_booking_rescheduled"
+                    if _providers().notifications_are_external:
+                        schedule_job(
+                            session,
+                            principal=principal,
+                            job_type="deliver_guest_notification",
+                            payload={
+                                "ride_id": ride.public_id,
+                                "notification_id": notification_id,
+                            },
+                            dedupe_key=f"ride:{ride.public_id}:notify:{ride.schedule_generation + 1}",
+                        )
                 elif current == RideStatus.SCHEDULED and mode == RideMode.SCHEDULED:
                     try:
                         validate_ride_transition(
@@ -1587,6 +1763,20 @@ def reschedule_ride(ride_id: str):
                 ride.event_sequence += 1
                 ride.updated_at = now
                 ride.status_changed_at = now if ride.status != current.value else ride.status_changed_at
+                providers = _providers()
+                if providers.booking_is_external and ride.pickup_at is not None:
+                    # The owning system has to be told about the new time.
+                    schedule_job(
+                        session,
+                        principal=principal,
+                        job_type="reschedule_ride_booking",
+                        payload={
+                            "ride_id": ride.public_id,
+                            "expected_version": ride.version,
+                            "pickup_at": _timestamp(ride.pickup_at),
+                        },
+                        dedupe_key=f"ride:{ride.public_id}:booking-reschedule:{ride.schedule_generation}",
+                    )
                 session.add(
                     RideTransition(
                         ride_id=ride.id,
@@ -1622,7 +1812,9 @@ def reschedule_ride(ride_id: str):
                     )
                 if notification_id is not None:
                     data["guest_notification_id"] = notification_id
-                    data["guest_notification_status"] = "not_sent"
+                    data["guest_notification_status"] = (
+                        "queued" if _providers().notifications_are_external else "not_sent"
+                    )
                 response_body = _response_body(data)
                 complete_idempotency(record, 200, response_body)
                 result = (200, response_body)
@@ -1639,6 +1831,7 @@ def reschedule_ride(ride_id: str):
 @require_scope("deliveries:write")
 @_mutation
 def create_delivery():
+    _require_delivery_surface()
     principal = g.principal
     body = _json_object()
     quote_public_id = _required_string(body.get("quote_id"), "quote_id", 64)
@@ -1699,6 +1892,7 @@ def create_delivery():
 @api.get("/deliveries/<string:delivery_id>")
 @require_scope("deliveries:read")
 def get_delivery(delivery_id: str):
+    _require_delivery_surface()
     principal = g.principal
     with Session(current_app.extensions["database_engine"]) as session:
         delivery = session.scalar(select(Delivery).where(
@@ -1715,6 +1909,7 @@ def get_delivery(delivery_id: str):
 @require_scope("deliveries:write")
 @_mutation
 def cancel_delivery(delivery_id: str):
+    _require_delivery_surface()
     principal = g.principal
     body = _json_object() if request.data else {}
     session = Session(current_app.extensions["database_engine"])
@@ -1834,7 +2029,6 @@ def select_guest_time():
 
 @api.post("/test/guest-notifications/<string:notification_id>/retrieve")
 @require_scope("rides:read")
-@_mutation
 def retrieve_guest_notification(notification_id: str):
     principal = g.principal
     if principal.environment != "test":
@@ -1881,5 +2075,366 @@ def retrieve_guest_notification(notification_id: str):
                 encrypted_secret_response=encrypt(json.dumps(response_body, separators=(",", ":"))),
             )
         return jsonify(response_body)
+    finally:
+        session.close()
+
+# --- Webhook endpoints -----------------------------------------------------
+
+_WEBHOOK_EVENT_TYPES = frozenset(
+    {
+        "ride.requested",
+        "ride.scheduled",
+        "ride.flexible_booking_open",
+        "ride.flexible_time_selected",
+        "ride.flexible_booking_rescheduled",
+        "ride.rescheduled",
+        "ride.searching",
+        "ride.driver_assigned",
+        "ride.driver_arriving",
+        "ride.driver_arrived",
+        "ride.trip_started",
+        "ride.completed",
+        "ride.cancelled",
+        "ride.expired",
+        "ride.no_drivers_available",
+        "ride.failed",
+        "ride.booking_submitted",
+        "ride.booking_reconciled",
+        "delivery.requested",
+        "delivery.cancelled",
+    }
+)
+
+
+def _validate_event_types(value: Any) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise ApiError(422, "invalid_field", "event_types must be a non-empty array.", field="event_types")
+    if len(value) > 32:
+        raise ApiError(422, "invalid_field", "event_types must contain at most 32 entries.", field="event_types")
+    normalized: list[str] = []
+    for entry in value:
+        if not isinstance(entry, str) or not entry:
+            raise ApiError(422, "invalid_field", "event_types entries must be strings.", field="event_types")
+        if entry == "*":
+            normalized.append(entry)
+            continue
+        if entry.endswith(".*"):
+            prefix = entry[:-1]
+            if not any(known.startswith(prefix) for known in _WEBHOOK_EVENT_TYPES):
+                raise ApiError(422, "invalid_field", "event_types contains an unknown event group.", field="event_types")
+            normalized.append(entry)
+            continue
+        if entry not in _WEBHOOK_EVENT_TYPES:
+            raise ApiError(422, "invalid_field", "event_types contains an unknown event type.", field="event_types")
+        normalized.append(entry)
+    return sorted(set(normalized))
+
+
+def _webhook_data(endpoint: WebhookEndpoint) -> dict[str, Any]:
+    return {
+        "id": endpoint.public_id,
+        "url": endpoint.url,
+        "description": endpoint.description,
+        "event_types": list(endpoint.event_types or []),
+        "enabled": endpoint.enabled,
+        "environment": endpoint.environment,
+        "created_at": _timestamp(endpoint.created_at),
+        "updated_at": _timestamp(endpoint.updated_at),
+    }
+
+
+def _webhook_delivery_data(delivery: WebhookDelivery, endpoint_public_id: str) -> dict[str, Any]:
+    return {
+        "id": delivery.public_id,
+        "webhook_id": endpoint_public_id,
+        "event_id": delivery.event_id.hex,
+        "resource_id": delivery.resource_id,
+        "sequence": delivery.sequence,
+        "status": delivery.status,
+        "attempt_count": delivery.attempt_count,
+        "next_attempt_at": _timestamp(delivery.next_attempt_at),
+        "deadline_at": _timestamp(delivery.deadline_at),
+        "succeeded_at": _timestamp(delivery.succeeded_at),
+        "dead_lettered_at": _timestamp(delivery.dead_lettered_at),
+        "last_http_status": delivery.last_http_status,
+        "last_error_code": delivery.last_error_code,
+        "created_at": _timestamp(delivery.created_at),
+    }
+
+
+def _get_webhook_endpoint(session: Session, principal: Principal, webhook_id: str) -> WebhookEndpoint:
+    endpoint = session.scalar(
+        select(WebhookEndpoint).where(
+            WebhookEndpoint.public_id == webhook_id,
+            WebhookEndpoint.application_id == principal.application_id,
+            WebhookEndpoint.environment == principal.environment,
+        )
+    )
+    if endpoint is None:
+        raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+    return endpoint
+
+
+@api.post("/webhooks")
+@require_scope("webhooks:write")
+@_mutation(requires_downstream=False)
+def create_webhook():
+    principal = g.principal
+    body = _json_object()
+    url = _required_string(body.get("url"), "url", 512)
+    description = _optional_string(body.get("description"), "description", 160)
+    event_types = _validate_event_types(body.get("event_types"))
+    if not current_app.config.get("WEBHOOK_ENABLED", True):
+        raise ApiError(503, "webhooks_unavailable", "Webhook delivery is not enabled for this deployment.")
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                "POST:/v1/webhooks",
+                request.headers.get("Idempotency-Key"),
+                body,
+            )
+            if not is_new:
+                if record.response_secret_ciphertext is None:
+                    raise ApiError(409, "request_in_progress", "A request with this key is still in progress.")
+                replay = (record.response_status, json.loads(decrypt(record.response_secret_ciphertext)))
+            else:
+                endpoint, secret = create_endpoint(
+                    session,
+                    application_id=principal.application_id,
+                    environment=principal.environment,
+                    url=url,
+                    description=description,
+                    event_types=event_types,
+                )
+                payload = _webhook_data(endpoint)
+                payload["signing_secret"] = secret
+                response_body = _response_body(payload)
+                complete_idempotency(
+                    record,
+                    201,
+                    _response_body(_webhook_data(endpoint)),
+                    encrypted_secret_response=encrypt(json.dumps(response_body, separators=(",", ":"))),
+                )
+                replay = (201, response_body)
+        response = jsonify(replay[1])
+        response.status_code = replay[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.get("/webhooks")
+@require_scope("webhooks:read")
+def list_webhooks():
+    principal = g.principal
+    limit_text = request.args.get("limit", "20")
+    try:
+        limit = min(max(int(limit_text), 1), 100)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "limit must be an integer.", field="limit") from error
+    with Session(current_app.extensions["database_engine"]) as session:
+        endpoints = session.scalars(
+            select(WebhookEndpoint)
+            .where(
+                WebhookEndpoint.application_id == principal.application_id,
+                WebhookEndpoint.environment == principal.environment,
+            )
+            .order_by(WebhookEndpoint.created_at.desc(), WebhookEndpoint.public_id.desc())
+            .limit(limit + 1)
+        ).all()
+        has_more = len(endpoints) > limit
+        endpoints = endpoints[:limit]
+        data = [_webhook_data(endpoint) for endpoint in endpoints]
+    return jsonify({"data": data, "has_more": has_more, "next_cursor": None})
+
+
+@api.get("/webhooks/<string:webhook_id>")
+@require_scope("webhooks:read")
+def get_webhook(webhook_id: str):
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        endpoint = _get_webhook_endpoint(session, principal, webhook_id)
+        version = current_secret_version(session, endpoint.id)
+        payload = _webhook_data(endpoint)
+        payload["signing_secret_version"] = version.version if version is not None else None
+        payload["signing_secret_expires_at"] = _timestamp(version.accept_until) if version is not None else None
+    return jsonify(_response_body(payload))
+
+
+@api.patch("/webhooks/<string:webhook_id>")
+@require_scope("webhooks:write")
+@_mutation(requires_downstream=False)
+def update_webhook(webhook_id: str):
+    principal = g.principal
+    body = _json_object()
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                f"PATCH:/v1/webhooks/{webhook_id}",
+                request.headers.get("Idempotency-Key"),
+                body,
+            )
+            if not is_new:
+                replay = (record.response_status, record.response_body)
+            else:
+                endpoint = _get_webhook_endpoint(session, principal, webhook_id)
+                if "url" in body:
+                    endpoint.url = _required_string(body.get("url"), "url", 512)
+                if "description" in body:
+                    endpoint.description = _optional_string(body.get("description"), "description", 160)
+                if "event_types" in body:
+                    endpoint.event_types = _validate_event_types(body.get("event_types"))
+                if "enabled" in body:
+                    enabled = body.get("enabled")
+                    if not isinstance(enabled, bool):
+                        raise ApiError(422, "invalid_field", "enabled must be a boolean.", field="enabled")
+                    endpoint.enabled = enabled
+                    endpoint.disabled_at = None if enabled else utcnow()
+                endpoint.updated_at = utcnow()
+                session.flush()
+                body_out = _response_body(_webhook_data(endpoint))
+                complete_idempotency(record, 200, body_out)
+                replay = (200, body_out)
+        response = jsonify(replay[1])
+        response.status_code = replay[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.delete("/webhooks/<string:webhook_id>")
+@require_scope("webhooks:write")
+@_mutation(requires_downstream=False)
+def delete_webhook(webhook_id: str):
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session, session.begin():
+        endpoint = _get_webhook_endpoint(session, principal, webhook_id)
+        endpoint.enabled = False
+        endpoint.disabled_at = utcnow()
+        endpoint.updated_at = utcnow()
+    return "", 204
+
+
+@api.post("/webhooks/<string:webhook_id>/rotate-secret")
+@require_scope("webhooks:write")
+@_mutation(requires_downstream=False)
+def rotate_webhook_secret(webhook_id: str):
+    principal = g.principal
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                f"POST:/v1/webhooks/{webhook_id}/rotate-secret",
+                request.headers.get("Idempotency-Key"),
+                {},
+            )
+            if not is_new:
+                if record.response_secret_ciphertext is None:
+                    raise ApiError(409, "request_in_progress", "A request with this key is still in progress.")
+                replay = (record.response_status, json.loads(decrypt(record.response_secret_ciphertext)))
+            else:
+                endpoint = _get_webhook_endpoint(session, principal, webhook_id)
+                version, secret = rotate_secret(session, endpoint=endpoint)
+                payload = {
+                    "id": endpoint.public_id,
+                    "signing_secret": secret,
+                    "signing_secret_version": version.version,
+                    "previous_secret_accepted_until": _timestamp(version.accept_until),
+                }
+                response_body = _response_body(payload)
+                complete_idempotency(
+                    record,
+                    200,
+                    _response_body({"id": endpoint.public_id, "signing_secret_version": version.version}),
+                    encrypted_secret_response=encrypt(json.dumps(response_body, separators=(",", ":"))),
+                )
+                replay = (200, response_body)
+        response = jsonify(replay[1])
+        response.status_code = replay[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
+    finally:
+        session.close()
+
+
+@api.get("/webhooks/<string:webhook_id>/deliveries")
+@require_scope("webhooks:read")
+def list_webhook_deliveries(webhook_id: str):
+    principal = g.principal
+    limit_text = request.args.get("limit", "20")
+    try:
+        limit = min(max(int(limit_text), 1), 100)
+    except ValueError as error:
+        raise ApiError(422, "invalid_field", "limit must be an integer.", field="limit") from error
+    status_filter = request.args.get("status")
+    with Session(current_app.extensions["database_engine"]) as session:
+        endpoint = _get_webhook_endpoint(session, principal, webhook_id)
+        query = select(WebhookDelivery).where(
+            WebhookDelivery.endpoint_id == endpoint.id,
+            WebhookDelivery.application_id == principal.application_id,
+            WebhookDelivery.environment == principal.environment,
+        )
+        if status_filter:
+            query = query.where(WebhookDelivery.status == status_filter)
+        deliveries = session.scalars(
+            query.order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.public_id.desc()).limit(limit + 1)
+        ).all()
+        has_more = len(deliveries) > limit
+        deliveries = deliveries[:limit]
+        data = [_webhook_delivery_data(delivery, endpoint.public_id) for delivery in deliveries]
+    return jsonify({"data": data, "has_more": has_more, "next_cursor": None})
+
+
+@api.post("/webhooks/<string:webhook_id>/deliveries/<string:delivery_id>/replay")
+@require_scope("webhooks:write")
+@_mutation(requires_downstream=False)
+def replay_webhook_delivery(webhook_id: str, delivery_id: str):
+    principal = g.principal
+    session = Session(current_app.extensions["database_engine"])
+    try:
+        with session.begin():
+            record, is_new = claim_idempotency(
+                session,
+                principal,
+                f"POST:/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
+                request.headers.get("Idempotency-Key"),
+                {},
+            )
+            if not is_new:
+                replay = (record.response_status, record.response_body)
+            else:
+                endpoint = _get_webhook_endpoint(session, principal, webhook_id)
+                delivery = session.scalar(
+                    select(WebhookDelivery).where(
+                        WebhookDelivery.public_id == delivery_id,
+                        WebhookDelivery.endpoint_id == endpoint.id,
+                        WebhookDelivery.application_id == principal.application_id,
+                        WebhookDelivery.environment == principal.environment,
+                    )
+                )
+                if delivery is None:
+                    raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+                queue_replay(session, delivery)
+                body_out = _response_body(_webhook_delivery_data(delivery, endpoint.public_id))
+                complete_idempotency(record, 202, body_out)
+                replay = (202, body_out)
+        response = jsonify(replay[1])
+        response.status_code = replay[0]
+        if not is_new:
+            response.headers["Idempotent-Replayed"] = "true"
+        return response
     finally:
         session.close()

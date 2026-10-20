@@ -152,18 +152,45 @@ def emit_event(
     event_type: str,
     data: dict[str, Any],
 ) -> Event:
+    from bolt_sandbox.db import utcnow
+    from bolt_sandbox.events import canonical_bytes, event_envelope
+
+    created_at = utcnow()
+    public_id = new_public_id("evt")
+    envelope = event_envelope(
+        public_id=public_id,
+        event_type=event_type,
+        created_at=created_at,
+        environment=principal.environment,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        sequence=sequence,
+        data=data,
+    )
     event = Event(
-        public_id=new_public_id("evt"),
+        public_id=public_id,
         application_id=principal.application_id,
         environment=principal.environment,
         resource_type=resource_type,
         resource_id=resource_id,
         sequence=sequence,
         event_type=event_type,
+        api_version=envelope["api_version"],
         data=data,
+        body_bytes=canonical_bytes(envelope),
+        created_at=created_at,
     )
     session.add(event)
+    session.flush()
+    _fan_out(session, event)
     return event
+
+
+def _fan_out(session: Session, event: Event) -> None:
+    """Create webhook delivery intents for the event inside its own transaction."""
+    from bolt_sandbox.webhook_service import fan_out
+
+    fan_out(session, event)
 
 
 def schedule_job(

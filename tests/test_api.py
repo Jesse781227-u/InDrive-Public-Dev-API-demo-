@@ -3,6 +3,7 @@ import secrets
 import unittest
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy import func
@@ -45,6 +46,25 @@ class InMemoryRedis:
 
     def ttl(self, _key):
         return 60
+
+
+def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Europe/Berlin") -> str:
+    """Render a local wall-clock time with the offset that zone uses on that day.
+
+    The offset is resolved from the time zone database rather than hardcoded,
+    so the fixture stays correct across daylight-saving transitions.
+    """
+    zone = ZoneInfo(zone_name)
+    day = date.today() + timedelta(days=days_ahead)
+    naive = datetime.fromisoformat(f"{day.isoformat()}T{local_time}")
+    offset = naive.replace(tzinfo=zone).utcoffset() or timedelta(0)
+    total_minutes = int(offset.total_seconds() // 60)
+    sign = "+" if total_minutes >= 0 else "-"
+    total_minutes = abs(total_minutes)
+    return (
+        f"{day.isoformat()}T{local_time}"
+        f"{sign}{total_minutes // 60:02d}:{total_minutes % 60:02d}"
+    )
 
 
 class ApiTests(unittest.TestCase):
@@ -864,7 +884,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(response.json["error"]["code"], "quote_expired")
 
     def test_scheduled_ride_binds_fixed_time_and_queues_dispatch(self):
-        pickup_at = (date.today() + timedelta(days=3)).isoformat() + "T14:00:00+02:00"
+        pickup_at = local_pickup_at(3, "14:00:00")
         quote = self.ride_estimate("scheduled", pickup_at=pickup_at, timezone="Europe/Berlin")
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
@@ -884,7 +904,7 @@ class ApiTests(unittest.TestCase):
             self.assertIsNone(job)
 
     def test_fixed_time_reschedule_invalidates_old_dispatch_job(self):
-        first_pickup = (date.today() + timedelta(days=3)).isoformat() + "T14:00:00+02:00"
+        first_pickup = local_pickup_at(3, "14:00:00")
         quote = self.ride_estimate("scheduled", pickup_at=first_pickup, timezone="Europe/Berlin")
         created = self.client.post(
             "/v1/rides",
@@ -896,7 +916,7 @@ class ApiTests(unittest.TestCase):
             headers=self.headers(key="scheduled-reschedule-create"),
         )
         ride_id = created.json["data"]["id"]
-        second_pickup = (date.today() + timedelta(days=4)).isoformat() + "T15:00:00+02:00"
+        second_pickup = local_pickup_at(4, "15:00:00")
         rescheduled = self.client.post(
             f"/v1/rides/{ride_id}/reschedule",
             json={"pickup_at": second_pickup, "timezone": "Europe/Berlin"},
@@ -961,8 +981,7 @@ class ApiTests(unittest.TestCase):
             ride = session.scalar(select(Ride).where(Ride.public_id == ride_id))
             self.assertEqual(ride.status, "SCHEDULED")
 
-        pickup_day_two = date.today() + timedelta(days=4)
-        pickup_two = f"{pickup_day_two.isoformat()}T15:00:00+02:00"
+        pickup_two = local_pickup_at(4, "15:00:00")
         scheduled_reschedule = self.client.post(
             f"/v1/rides/{ride_id}/reschedule",
             json={"pickup_at": pickup_two, "timezone": "Europe/Berlin"},
@@ -975,8 +994,7 @@ class ApiTests(unittest.TestCase):
             ride = session.scalar(select(Ride).where(Ride.public_id == ride_id))
             ride.status = "DISPATCH_WINDOW_OPEN"  # Operator-state fixture for cutoff coverage.
             self.assertEqual(ride.status, "DISPATCH_WINDOW_OPEN")
-        pickup_day_three = date.today() + timedelta(days=5)
-        pickup_three = f"{pickup_day_three.isoformat()}T16:00:00+02:00"
+        pickup_three = local_pickup_at(5, "16:00:00")
         dispatch_reschedule = self.client.post(
             f"/v1/rides/{ride_id}/reschedule",
             json={"pickup_at": pickup_three, "timezone": "Europe/Berlin"},
@@ -991,7 +1009,7 @@ class ApiTests(unittest.TestCase):
         searching_reschedule = self.client.post(
             f"/v1/rides/{ride_id}/reschedule",
             json={
-                "pickup_at": (date.today() + timedelta(days=6)).isoformat() + "T17:00:00+02:00",
+                "pickup_at": local_pickup_at(6, "17:00:00"),
                 "timezone": "Europe/Berlin",
             },
             headers=self.headers(key="flexible-reschedule-searching"),
