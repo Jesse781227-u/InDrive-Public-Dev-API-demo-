@@ -84,6 +84,27 @@ ride; the passenger is the person riding. The passenger never needs a
 credential. The passenger's phone number is stored encrypted, is never
 returned by the API, and is never forwarded anywhere.
 
+### 2.5 The delivery surface
+
+Parcel delivery is a first-class surface, and it follows the same peer-to-peer
+shape as a ride.
+
+| Field | Meaning |
+| --- | --- |
+| `stops` | The addresses the parcel is carried to. One to three, like inDrive's business delivery. |
+| `fare.recommended` | The platform's recommended minimum for the route. |
+| `fare.offered` | What the sender proposed. |
+| `fare.agreed` | What was agreed once a courier was chosen. |
+
+The couriers' responses are records in their own right (`delivery_offers`), and
+the sender chooses among them by price, rating, and arrival time. A delivery
+then moves through the handoffs that matter: `COURIER_ASSIGNED`,
+`COURIER_ARRIVING_PICKUP`, `COURIER_ARRIVED_PICKUP`, `AWAITING_SENDER_HANDOFF`,
+`PARCEL_PICKED_UP`, `IN_TRANSIT`, `COURIER_ARRIVED_DROPOFF`,
+`AWAITING_RECIPIENT`, `DELIVERED`.
+
+The price cannot change once a courier has been chosen.
+
 ## 3. The API description
 
 The API describes itself. `src/rideops/openapi.json` is an OpenAPI 3.1

@@ -27,8 +27,10 @@ public API a third party would use.
 | Screen | What it does |
 | --- | --- |
 | **Rides** | Awaiting a guest, awaiting an offer, active, and completed rides, with counts and a card per ride. |
+| **Deliveries** | Awaiting a courier, on the way, and completed deliveries, with counts and a card per delivery. |
 | **New ride** | Pickup, drop-off, ride type, booking mode, passenger and requester details, the recommended fare, and the requester's offer. |
 | **Ride** | The drivers' responses with their price, rating, vehicle, and arrival estimate; accept a counter-offer, make a new offer, or cancel; the fare panel; and the full event history. For a flexible-date ride, the **guest invitation** panel opens the one-time capability and lets the guest pick their time. |
+| **Delivery** | The couriers' responses, the addresses on the route, the agreed price, and the courier's progress from pickup to the recipient. |
 | **Simulation** | The simulation's pace: how long before the offer goes live, how long it stays open, how fast a ride progresses, and how many drivers respond. |
 
 Everything simulated is labelled as simulated — in the header, on the ride,
@@ -51,6 +53,22 @@ A counter-offer is a priced response from a distinct driver, so it is a
 first-class record (`ride_offers`). The price that was refused stays
 auditable next to the price that was agreed, and the requester can always see
 what the alternatives were.
+
+### The delivery surface
+
+Parcel delivery follows the same peer-to-peer shape as a ride, and it is
+modelled on inDrive's business delivery:
+
+- **Up to three addresses with one courier.** A delivery is a list of stops,
+  not a single drop-off.
+- **The courier is chosen by the sender**, by price, rating, and arrival time,
+  exactly as a driver is.
+- **The price is offered, not looked up.** The platform publishes a recommended
+  minimum; the sender proposes; the couriers counter.
+- **The parcel is tracked from pickup to delivery.** The courier's journey
+  passes through the handoffs that matter: arriving at the pickup, waiting
+  for the sender, the parcel being picked up, the journey, arriving at the
+  drop-off, and the recipient.
 
 ### The simulation
 
@@ -241,9 +259,6 @@ python -m pytest
 - **No passenger app.** The console is an operator surface. The guest-facing
   surface is the flexible-date capability in the API, and it is also
   simulated.
-- **No parcel delivery lifecycle.** The delivery surface exists as a quote,
-  a request, a read, and a cancel, and it is switched off by default with
-  `DELIVERY_SURFACE_ENABLED=false`.
 - **No native driver application.** The driver tool is a page that shares one
   location reading with the API. It is not a driver app, and the API cannot
   verify that a reading came from a particular device or sensor.

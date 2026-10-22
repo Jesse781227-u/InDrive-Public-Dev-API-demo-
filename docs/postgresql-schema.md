@@ -17,7 +17,7 @@ This document describes the current relational model and a separate reference de
 
 ## 2. Current ORM persistence diagram
 
-This is a simplified view of supported current persistence. It omits credential subtypes and non-domain supporting tables. Driver summaries and assignments are operator-entered, not verified against a real fleet. Location rows store device-reported coordinates; the API does not verify whether they came from GPS or an unmodified device. Deliveries remain pending; legacy courier tables have no active assignment or progression workflow.
+This is a simplified view of supported current persistence. It omits credential subtypes and non-domain supporting tables. Driver summaries and assignments are operator-entered, not verified against a real fleet. Location rows store device-reported coordinates; the API does not verify whether they came from GPS or an unmodified device. Deliveries run the simulated courier workflow: the sender's offer goes live, couriers respond, the sender chooses, and the courier's journey advances through the handoffs to the recipient.
 
 ```mermaid
 erDiagram
@@ -166,9 +166,9 @@ There is no `scenario` column in current runtime or this target: delivery scenar
 
 Checks: configured package limits validated against immutable `policy_version`; valid route/fare; terminal statuses iff `terminal_at`; no passenger fields. Indexes `(application_id, environment, created_at DESC, id DESC)`, `(application_id, environment, status, created_at DESC, id DESC)`, and partial `(environment, status, created_at) WHERE terminal_at IS NULL`.
 
-#### Courier assignment and delivery location (future work only)
+#### Courier assignment and delivery location
 
-The target design has no courier source. A future courier assignment requires an explicitly authorized operator or provider integration; the current runtime has no courier assignment workflow or delivery location ingestion. The ORM retains the legacy courier and assignment tables noted above, but they are not consumed by the current API or worker. A future `delivery_locations` table requires device binding, provenance, observation/receipt times, validation, and freshness rules.
+The simulated courier workflow assigns a courier to a delivery when the sender chooses one, and the courier's journey is tracked through the delivery's own status transitions; no external courier source or delivery location ingestion is configured. A future courier assignment requires an explicitly authorized operator or provider integration, and a future `delivery_locations` table would require device binding, provenance, observation/receipt times, validation, and freshness rules.
 
 ### 3.6 Histories, guest capability and notifications
 
@@ -323,7 +323,7 @@ Backup retention, replica and archive handling, regional data residency, key cus
 
 - The provider seam exists with one implementation, the local simulation. There is no outside system to integrate with, and the seam is not a promised integration.
 - Demo products carry a fixed `test_fixture` recommended fare. Runtime quotes carry the fare and route source and version; a request without a valid fare table fails with `pricing_unconfigured`.
-- The worker handles flexible-booking scheduling and expiry, the simulated dispatch, webhook delivery, and retention. All delivery requests remain pending; the delivery surface is off by default.
+- The worker handles flexible-booking scheduling and expiry, the simulated dispatch, delivery negotiation and progression, webhook delivery, and retention. Delivery requests are dispatched by the local simulation and progress through the simulated courier workflow.
 - Device-reported location requires an enrolled device, OS/browser permission, HTTPS except localhost, an explicit device action, and an authorized ride assignment. Browser/OS geolocation may use GPS, Wi-Fi, or other sources; the server trusts the submitted values and does not verify device or sensor integrity. Device observation and server receipt times are persisted separately.
 - Request metrics retain a timestamped observation (environment, source class, route endpoint, method, status and latency) without request content or personal identifiers.
 - Credential rotation, production key management, and formal operator identity/authorization remain unresolved implementation work.

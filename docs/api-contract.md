@@ -97,10 +97,10 @@ This table is the v1 contract. The implementation status of each route is summar
 | `POST` | `/api/ride-ops/v1/applications/me/api-keys` | Create key; secret returned once. **Not implemented.** Provisioning is an operator action today. | `keys:write` | `201` |
 | `POST` | `/api/ride-ops/v1/applications/me/api-keys/{key_id}/rotate` | Rotate key. **Not implemented.** | `keys:write` | `201` |
 | `DELETE` | `/api/ride-ops/v1/applications/me/api-keys/{key_id}` | Revoke key. **Not implemented.** | `keys:write` | `204` |
-| `GET` | `/api/ride-ops/v1/products` | List the configured ride types. | `products:read` | `200` |
+| `GET` | `/api/ride-ops/v1/products` | List the configured products, optionally filtered by `service_type` (`ride` or `delivery`). | `products:read` | `200` |
 | `GET` | `/api/ride-ops/v1/products/{product_id}` | Read product/capability summary. | `products:read` | `200` |
 | `POST` | `/api/ride-ops/v1/ride-estimates` | Quote passenger journey for selected ride product and booking mode. | `ride_estimates:write` | `201` |
-| `POST` | `/api/ride-ops/v1/delivery-quotes` | Quote parcel movement for delivery product and package. Deferred in the first release. | `delivery_quotes:write` | `201` |
+| `POST` | `/api/ride-ops/v1/delivery-quotes` | Quote parcel movement for delivery product and package; the response carries the recommended minimum fare and its source, and the package is checked against the product policy. | `delivery_quotes:write` | `201` |
 | `POST` | `/api/ride-ops/v1/rides` | Create on-demand, fixed scheduled, or flexible-date guest ride from one ride estimate. | `rides:write` | `202` |
 | `GET` | `/api/ride-ops/v1/rides` | List rides owned by the authenticated application/environment, newest first with a signed opaque cursor. | `rides:read` | `200` |
 | `GET` | `/api/ride-ops/v1/rides/{ride_id}` | Read owned ride. | `rides:read` | `200` |
@@ -112,10 +112,10 @@ This table is the v1 contract. The implementation status of each route is summar
 | `GET` | `/api/ride-ops/v1/rides/{ride_id}/driver` | Read limited assigned driver summary through ride ownership. | `rides:read` | `200` |
 | `POST` | `/api/ride-ops/v1/guest-bookings/select-time` | Consume one-use flexible-booking capability; `Authorization: GuestAction <token>`, no ride ID in path. | Single-purpose guest capability; no app credential or OAuth scope | `200` |
 | `POST` | `/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve` | Retrieve a guest action capability from the local test control plane. Test-only, app-scoped and audited. | `rides:read` | `200` |
-| `POST` | `/api/ride-ops/v1/deliveries` | Create parcel delivery from one delivery quote. Deferred in the first release. | `deliveries:write` | `202` |
-| `GET` | `/api/ride-ops/v1/deliveries` | List app deliveries, cursor-paginated. Deferred in the first release. | `deliveries:read` | `200` |
-| `GET` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Read owned delivery. Deferred in the first release. | `deliveries:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Update a delivery; cancellation only. Deferred in the first release. | `deliveries:write` | `200` |
+| `POST` | `/api/ride-ops/v1/deliveries` | Create parcel delivery from one delivery quote; the sender's offer becomes the recommended minimum or the proposed fare. | `deliveries:write` | `202` |
+| `GET` | `/api/ride-ops/v1/deliveries` | List app deliveries, cursor-paginated. | `deliveries:read` | `200` |
+| `GET` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Read owned delivery. | `deliveries:read` | `200` |
+| `PATCH` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Update a delivery; cancellation only. | `deliveries:write` | `200` |
 | `POST` | `/api/ride-ops/v1/webhooks` | Create HTTPS event endpoint; signing secret shown once. | `webhooks:write` | `201` |
 | `GET` | `/api/ride-ops/v1/webhooks` | List endpoints. | `webhooks:read` | `200` |
 | `GET` | `/api/ride-ops/v1/webhooks/{webhook_id}` | Read endpoint metadata. | `webhooks:read` | `200` |
@@ -131,7 +131,7 @@ This table is the v1 contract. The implementation status of each route is summar
 
 No driver/courier directory, direct messaging, passenger account, payment, routing, or booking marketplace is included.
 
-### Deferred surfaces
+### Disabling the delivery surface
 
 `DELIVERY_SURFACE_ENABLED=false` takes the parcel-delivery routes out of service. They then return `403 delivery_surface_deferred`, and delivery products are omitted from `GET /v1/products`. The delivery code is retained, not removed: it is the first thing to bring back when the delivery scope is agreed.
 
@@ -141,7 +141,7 @@ Device ingestion uses `Authorization: DriverDevice dd_<environment>_<public-id>.
 
 Status request example: `POST /v1/rides/{ride_id}/status` with `{"update_id":"<uuid>","status":"DRIVER_ARRIVING"}` and the same `DriverDevice` authorization. Only the immediate allowed next state is accepted, update IDs are retry-safe, and server time is used for lifecycle timestamps. The browser page currently submits a location observation only; a driver client can call this documented status route after the assigned driver explicitly reports a supported action.
 
-Ride list/detail/driver/location and device status writes are implemented. An operator assigns an eligible pending ride; its assigned device can then advance it through ordered states. Automated dispatch is not configured. Deliveries remain pending until an authorized courier workflow is available. The browser client at `/driver-client` requests one device location reading after an explicit action. Remote browser use requires HTTPS, OS/browser permission, and an authorized assigned device.
+Ride list/detail/driver/location and device status writes are implemented. An operator assigns an eligible pending ride; its assigned device can then advance it through ordered states. Automated dispatch is not configured for rides; deliveries instead run the simulated courier workflow, which puts the sender's offer on the table and carries the parcel to the recipient. The browser client at `/driver-client` requests one device location reading after an explicit action. Remote browser use requires HTTPS, OS/browser permission, and an authorized assigned device.
 
 `POST /v1/rides/{ride_id}/status` accepts `{"update_id":"<uuid>","status":"DRIVER_ARRIVING"}` from the ride-bound device credential. Only the next allowed transition is accepted; retries with the same update UUID and target replay safely. Ride lifecycle/status timestamps are server receipt times. The device endpoint does not authorize assignment or dispatch by itself.
 
@@ -295,7 +295,7 @@ Quote response uses `dqt_*`, `service_type: delivery`, package measurements, nul
 }
 ```
 
-The response is `202` with `del_*`, `service_type: delivery`, package summary, sender/recipient-safe fields, initial `REQUESTED` status, configured price source and environment. It contains no passenger ride fields. Without a real courier/operator workflow, it remains pending; no courier, handoff, delivery outcome, message or recipient confirmation is fabricated.
+The response is `202` with `del_*`, `service_type: delivery`, package summary, sender/recipient-safe fields, initial `REQUESTED` status, configured price source and environment. It contains no passenger ride fields. The delivery is dispatched by the local simulation: the offer goes live, simulated couriers respond, the sender chooses one, and the parcel is carried through the handoffs up to the recipient. No real courier, operator, message or recipient confirmation is fabricated.
 
 ### Stable errors, IDs, pagination, idempotency
 
@@ -377,7 +377,7 @@ A delivery is claimed in one transaction, the outbound request is performed outs
 
 ## 5. Runtime alignment and policy decisions
 
-- [`ride-state-machine.md`](ride-state-machine.md) documents supported runtime transitions and distinguishes future delivery states.
+- [`ride-state-machine.md`](ride-state-machine.md) documents the supported runtime transitions, including the delivery journey states.
 - [`postgresql-schema.md`](postgresql-schema.md) maps each resource and transition to separate domain tables, durable jobs, event rows, idempotency, and webhook attempts.
 - `ride_estimates` uniquely create one `rides` row; `delivery_quotes` uniquely create one `deliveries` row. Neither quote can be consumed by the other service.
 - Per-resource sequence is shared by transition, event and current projection. Create sequence is 1; next transition increments once. Resource mutation, transition, event, matched webhook delivery and outbox jobs commit atomically.
@@ -393,4 +393,4 @@ A delivery is claimed in one transaction, the outbound request is performed outs
 - Demo products carry a fixed test-only recommended-fare table, marked in responses; route distance and ETA are unavailable, and the fare source is reported alongside the fare.
 - A deployment can set `LIVE_MUTATIONS_ENABLED=false` to refuse `/v1` mutations in the `live` environment with `403 environment_read_only`.
 
-The `/driver-client` browser integration requires HTTPS except for localhost, explicit user action, browser/OS location permission, an enrolled device, and secure delivery of the short-lived credential. It submits device-reported data; the API cannot verify the sensor source or device integrity. A reported location is never proof of identity or proof of pickup. Delivery progression requires an authorized courier workflow that does not yet exist.
+The `/driver-client` browser integration requires HTTPS except for localhost, explicit user action, browser/OS location permission, an enrolled device, and secure delivery of the short-lived credential. It submits device-reported data; the API cannot verify the sensor source or device integrity. A reported location is never proof of identity or proof of pickup. Delivery progression runs through the simulated courier workflow: the assigned courier's journey passes through the handoffs from pickup to recipient, and the transition history shows each state it passed through.

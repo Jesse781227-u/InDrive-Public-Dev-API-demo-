@@ -64,10 +64,11 @@ class Config:
     METRICS_WINDOW_SECONDS = int(os.getenv("METRICS_WINDOW_SECONDS", "3600"))
     TESTING = False
 
-    # --- First-release surface -------------------------------------------------
-    # The first inDrive release covers the Ride Booker guest-ride workflow only. The
-    # parcel-delivery surface is deferred, not removed: set this to false to take
-    # delivery routes and delivery products out of service for a deployment.
+    # --- The delivery surface --------------------------------------------------
+    # Parcel delivery is a first-class surface, modelled on inDrive's business
+    # delivery: up to three addresses with one courier, and a price the sender
+    # offers rather than a price the platform sets. Set this to false to take
+    # the delivery routes and delivery products out of service.
     DELIVERY_SURFACE_ENABLED = env_flag("DELIVERY_SURFACE_ENABLED", True)
 
     # --- The operations console ----------------------------------------------
@@ -133,13 +134,14 @@ def current_config() -> dict:
     """The configuration of the running application.
 
     The worker and the dispatch engine both need it, and neither of them
-    should import the other.
+    should import the other. Outside an application context the defaults are
+    used, so the worker is not dependent on being called from a request.
     """
     from flask import current_app, has_app_context
 
     if has_app_context():
         return dict(current_app.config)
-    return {}
+    return Config.from_mapping()
 
 
 def _require(condition: bool, message: str) -> None:

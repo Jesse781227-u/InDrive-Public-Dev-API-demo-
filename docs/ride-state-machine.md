@@ -19,7 +19,7 @@ See [`api-contract.md`](api-contract.md) for endpoint shapes, [`product-contract
 - Every trigger/job carries an expected state/version or generation. Stale jobs are no-ops. Retry after commit cannot duplicate a transition/event/delivery. A transient worker/Redis failure is retried, not represented as a terminal business failure.
 - Timestamps are server-generated UTC `TIMESTAMPTZ`. A due time does not become a transition timestamp. Every event contains the resulting resource snapshot, prior/current status where applicable, and sequence.
 - The worker claims work in a short transaction, does the work outside every lock-holding transaction, and records the outcome in a further short transaction. An expired lease is reclaimed, so a worker restart neither loses nor duplicates work.
-- The worker handles flexible-booking scheduling and expiry, the simulated dispatch, webhook delivery, and retention. Operator enrollment creates an explicit ride assignment; an authorized device can report its location and apply the next valid ride lifecycle transition. Deliveries remain pending.
+- The worker handles flexible-booking scheduling and expiry, the simulated dispatch, webhook delivery, and retention. Operator enrollment creates an explicit ride assignment; an authorized device can report its location and apply the next valid ride lifecycle transition. Deliveries instead run the simulated courier workflow: the sender's offer goes live, couriers respond, the sender chooses, and the courier's journey advances.
 
 ### 1.1 Actors
 
@@ -90,7 +90,7 @@ All ride event names are shown in the final column. Initial resource creation em
 | `FLEXIBLE_TIME_SELECTED`, `SCHEDULED`, or `DISPATCH_WINDOW_OPEN` (flexible-date ride only) | `SCHEDULED` | Authorized app reschedules a selected flexible ride | Before the transition to `SEARCHING`; new date/time valid; revoke old guest capability. | Update pickup time and generation; emit `ride.rescheduled`; no dispatch job is enqueued. |
 | Any nonterminal state | `FAILED` | A classified permanent fault, reported by the owning system or the system itself | Transient worker faults are retried and do not become business outcomes. | Set terminal time; emit `ride.failed`. |
 
-No transition leaves terminal states. The fare may only be changed while the offer is open: a ride past `DRIVER_ASSIGNED` cannot be re-offered, which matches the rule that the fare is fixed once the ride is under way. The flexible-ride reschedule cutoff is the committed transition to `SEARCHING`; fixed-time rides are currently reschedulable while `SCHEDULED`. Dispatch-window opening is not timer-driven. A post-`TRIP_STARTED` cancellation returns `409 ride_not_cancellable`; reschedule after search begins is rejected. `EXPIRED` is implemented for flexible booking.
+No transition leaves terminal states. The fare may only be changed while the offer is open: a ride past `DRIVER_ASSIGNED` cannot be re-offered, which matches the rule that the fare is fixed once the ride is under way, and a delivery past `COURIER_ASSIGNED` cannot be re-offered, which matches the rule that the fare is fixed once a courier is chosen. The flexible-ride reschedule cutoff is the committed transition to `SEARCHING`; fixed-time rides are currently reschedulable while `SCHEDULED`. Dispatch-window opening is not timer-driven. A post-`TRIP_STARTED` cancellation returns `409 ride_not_cancellable`; reschedule after search begins is rejected. `EXPIRED` is implemented for flexible booking.
 
 ### 2.1.2 The dispatch block
 
@@ -137,40 +137,63 @@ There are no timer-driven dispatch or ride-progress steps in the local environme
 
 ## 3. Courier delivery state machine
 
-Delivery is a parcel resource, not a passenger ride. The current API accepts a delivery quote/request and persists it as `REQUESTED`; no courier is assigned and no movement/handoff/result is simulated. The remaining state vocabulary describes a possible future design only. A market/product config controls package limits; there is no universal parcel size, weight, prohibited-item list, wait time or disposition rule.
+Delivery is a parcel resource, not a passenger ride, but it follows the same peer-to-peer shape: the sender proposes a fare, couriers respond, the sender chooses one, and the courier carries the parcel through its addresses to the recipient. The simulation owns the courier workflow; the sender chooses the courier and may cancel.
+
+The current runtime is simulated. A delivery starts at `REQUESTED`; the simulation puts the sender's offer on the table, `SEARCHING` becoming `OFFERED`; couriers counter or accept, the sender chooses a courier, and the courier's journey advances through the handoffs up to the recipient, ending at `DELIVERED`. A market/product config controls package limits; there is no universal parcel size, weight, prohibited-item list, wait time or disposition rule.
 
 | State | Meaning | Terminal? |
 |---|---|---|
-| `REQUESTED` | Delivery and quote consumption committed. | No |
-| `SEARCHING` | Future state; no courier search is configured. | No |
-| `COURIER_ASSIGNED` | Future state; no courier assignment source exists. | No |
-| `COURIER_ARRIVING_PICKUP` | Future state; no courier tracking exists. | No |
-| `COURIER_ARRIVED_PICKUP` | Future state; no courier tracking exists. | No |
-| `AWAITING_SENDER_HANDOFF` | Future state; no courier handoff workflow exists. | No |
-| `PARCEL_PICKED_UP` | Future state; no handoff workflow exists. | No |
-| `IN_TRANSIT` | Future state; no courier tracking exists. | No |
-| `COURIER_ARRIVED_DROPOFF` | Future state; no courier tracking exists. | No |
-| `AWAITING_RECIPIENT` | Future state; no recipient handoff workflow exists. | No |
-| `DELIVERED` | Future state; no delivery outcome is generated. | Yes |
+| `REQUESTED` | Delivery and quote consumption committed; the fare offer has not yet gone live. | No |
+| `SEARCHING` | The sender's offer has been submitted and the simulation has not yet confirmed it is live. | No |
+| `OFFERED` | The sender's fare offer is live; couriers may accept it, counter it, or decline it. | No |
+| `COUNTERED` | At least one courier has countered; the sender may accept a counter-offer or make a new offer. | No |
+| `COURIER_ASSIGNED` | A courier has been chosen and assigned to the parcel. | No |
+| `COURIER_ARRIVING_PICKUP` | The courier is on the way to the pickup. | No |
+| `COURIER_ARRIVED_PICKUP` | The courier arrived at the pickup. | No |
+| `AWAITING_SENDER_HANDOFF` | The courier awaits the sender's handoff of the parcel. | No |
+| `PARCEL_PICKED_UP` | The parcel has been picked up. | No |
+| `IN_TRANSIT` | The journey is under way. | No |
+| `COURIER_ARRIVED_DROPOFF` | The courier arrived at the drop-off. | No |
+| `AWAITING_RECIPIENT` | The courier awaits the recipient's handoff or confirmation. | No |
+| `DELIVERED` | The parcel reached the recipient. | Yes |
 | `CANCELLED` | Cancelled before parcel pickup. | Yes |
-| `NO_COURIERS_AVAILABLE` | Future state; no dispatch search/outcome exists. | Yes |
-| `DELIVERY_FAILED` | Future state; no handoff outcome exists. | Yes |
-| `FAILED` | Future state; no timer-generated failure exists. | Yes |
+| `NO_COURIERS_AVAILABLE` | The simulation reported that no courier could take the offered price. | Yes |
+| `DELIVERY_FAILED` | A classified permanent fault in a handoff or the delivery outcome. | Yes |
+| `FAILED` | A classified permanent fault. | Yes |
 
 ### 3.1 Delivery transition table
 
-Only the initial request and caller cancellation are available in the current runtime. Later statuses below are not generated by fixtures, timers, or workers; there is no configured courier/operator handoff workflow.
+The simulated courier workflow moves a delivery through its offer and its journey. The durable jobs are keyed to the delivery's event sequence, so a retried or stale job is a no-op.
 
 | From | To | Actor / trigger | Guard and atomic effects | Time/event |
 |---|---|---|---|---|
-| (new) | `REQUESTED` | Authenticated app creates delivery | Valid unexpired unused delivery quote; product, app/environment and package measurements match configured rules. Sender and recipient are distinct contact roles. Consume quote and insert delivery atomically. | `delivery.requested`, sequence 1; no dispatch job is queued. |
-| `REQUESTED` | `CANCELLED` | Authenticated app | Same-tenant owned delivery, idempotency key, and current cancellation validator permits cancellation. | Server timestamp; append transition and `delivery.cancelled`. |
+| (new) | `REQUESTED` | Authenticated app creates delivery | Valid unexpired unused delivery quote; product, app/environment and package measurements match configured rules. Sender and recipient are distinct contact roles. Consume quote and insert delivery atomically. | `delivery.requested`, sequence 1; queue `simulate_delivery_dispatch`. |
+| `REQUESTED` | `SEARCHING` | Simulation (`simulate_delivery_dispatch`) | The offer has not yet gone live. | Set transition; emit `delivery.searching`. |
+| `SEARCHING` | `OFFERED` | Simulation | The sender's fare offer is live. | Append transition and `delivery.offered`. |
+| `SEARCHING` | `NO_COURIERS_AVAILABLE` | Simulation | No courier could take the offered price. | Set terminal time; emit `delivery.no_couriers_available`. |
+| `OFFERED` | `COUNTERED` | Simulation | A courier countered; the counter is stored as a `delivery_offers` row. | Append transition and `delivery.countered`; record the offer. |
+| `OFFERED` | `COURIER_ASSIGNED` | The sender accepts a courier's response | The accepted offer is bound to the delivery and the other offers are declined; the agreed fare is recorded. | Append transition and `delivery.courier_assigned`; set the agreed fare. |
+| `OFFERED` | `NO_COURIERS_AVAILABLE` | Simulation | The offer window closed with no acceptance. | Set terminal time; emit `delivery.no_couriers_available`. |
+| `COUNTERED` | `COURIER_ASSIGNED` | The sender accepts a counter-offer | The offer must still be open. The accepted offer is bound and the other offers are declined; the agreed fare is recorded. | Append transition and `delivery.courier_assigned`; set the agreed fare. |
+| `COUNTERED` | `OFFERED` | The sender makes a new offer instead | The new offer must not be below the recommended minimum; the previous offers are closed. | Append transition and `delivery.offered`; the fare is still open. |
+| `COUNTERED` | `NO_COURIERS_AVAILABLE` | Simulation | The offer window closed with no acceptance. | Set terminal time; emit `delivery.no_couriers_available`. |
+| `COURIER_ASSIGNED` | `COURIER_ARRIVING_PICKUP` | Simulation (`simulate_delivery_progress`) | The courier is on the way. | Append transition and `delivery.courier_arriving_pickup`. |
+| `COURIER_ARRIVING_PICKUP` | `COURIER_ARRIVED_PICKUP` | Simulation | The courier reached the pickup. | Append transition and `delivery.courier_arrived_pickup`. |
+| `COURIER_ARRIVED_PICKUP` | `AWAITING_SENDER_HANDOFF` | Simulation | Awaiting the sender's handoff. | Append transition and `delivery.awaiting_sender_handoff`. |
+| `AWAITING_SENDER_HANDOFF` | `PARCEL_PICKED_UP` | Simulation | The parcel was picked up. | Append transition and `delivery.parcel_picked_up`. |
+| `AWAITING_SENDER_HANDOFF` | `DELIVERY_FAILED` | Simulation | The handoff did not complete. | Set terminal time; emit `delivery.delivery_failed`. |
+| `PARCEL_PICKED_UP` | `IN_TRANSIT` | Simulation | The journey began. | Append transition and `delivery.in_transit`. |
+| `IN_TRANSIT` | `COURIER_ARRIVED_DROPOFF` | Simulation | The courier reached the drop-off. | Append transition and `delivery.courier_arrived_dropoff`. |
+| `COURIER_ARRIVED_DROPOFF` | `AWAITING_RECIPIENT` | Simulation | Awaiting the recipient's handoff or confirmation. | Append transition and `delivery.awaiting_recipient`. |
+| `AWAITING_RECIPIENT` | `DELIVERED` | Simulation | The parcel reached the recipient. | Set terminal time; emit `delivery.delivered`. |
+| `AWAITING_RECIPIENT` | `DELIVERY_FAILED` | Simulation | The outcome failed. | Set terminal time; emit `delivery.delivery_failed`. |
+| Any nonterminal delivery state | `CANCELLED` | Authorized app cancellation | Cancellation is only allowed before parcel pickup; the current cancellation validator permits it from the pre-pickup states. | Server timestamp; append transition and `delivery.cancelled`. |
 
-No transition leaves terminal states. Courier assignment, movement, handoff, delivery outcome, location, and notifications are unavailable. The broader delivery state enum/schema documents a future extension only; current API-created deliveries remain `REQUESTED` unless cancelled. A rescheduling endpoint is not provided.
+No transition leaves terminal states. The fare may only be changed while the offer is open: a delivery past `COURIER_ASSIGNED` cannot be re-offered, which matches the rule that the fare is fixed once a courier is chosen. A rescheduling endpoint is not provided.
 
 ### 3.2 Delivery timing
 
-There is no timer-driven delivery lifecycle worker. Pending deliveries and absent courier/provider data are represented as unavailable rather than inferred.
+Delivery progress is timer-driven, like ride progress. The durable worker owns it: when the courier workflow is dispatched it queues the next journey step, and each step re-queues the following one until the parcel reaches the recipient, so a delivery in flight always has a due job rather than stalling. Pending deliveries without a courier workflow are represented as unavailable rather than inferred.
 
 ## 4. Lifecycle diagrams
 
@@ -241,7 +264,26 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED: create delivery
+    REQUESTED --> SEARCHING: simulation dispatch
     REQUESTED --> CANCELLED: app cancellation
+    SEARCHING --> OFFERED: offer goes live
+    SEARCHING --> NO_COURIERS_AVAILABLE: no courier accepted
+    OFFERED --> COUNTERED: courier counters
+    OFFERED --> COURIER_ASSIGNED: sender accepts courier
+    OFFERED --> NO_COURIERS_AVAILABLE: no courier accepted
+    COUNTERED --> OFFERED: sender re-offers
+    COUNTERED --> COURIER_ASSIGNED: sender accepts counter
+    COUNTERED --> NO_COURIERS_AVAILABLE: no courier accepted
+    COURIER_ASSIGNED --> COURIER_ARRIVING_PICKUP: simulation
+    COURIER_ARRIVING_PICKUP --> COURIER_ARRIVED_PICKUP: simulation
+    COURIER_ARRIVED_PICKUP --> AWAITING_SENDER_HANDOFF: simulation
+    AWAITING_SENDER_HANDOFF --> PARCEL_PICKED_UP: simulation
+    AWAITING_SENDER_HANDOFF --> DELIVERY_FAILED: simulation
+    PARCEL_PICKED_UP --> IN_TRANSIT: simulation
+    IN_TRANSIT --> COURIER_ARRIVED_DROPOFF: simulation
+    COURIER_ARRIVED_DROPOFF --> AWAITING_RECIPIENT: simulation
+    AWAITING_RECIPIENT --> DELIVERED: simulation
+    AWAITING_RECIPIENT --> DELIVERY_FAILED: simulation
 ```
 
 ## 5. Events and delivery semantics
