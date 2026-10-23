@@ -29,10 +29,10 @@ def upgrade():
     for table in ("ride_estimates", "delivery_quotes"):
         op.alter_column(table, "distance_meters", existing_type=sa.Integer(), nullable=True)
         op.alter_column(table, "duration_seconds", existing_type=sa.Integer(), nullable=True)
-        op.add_column(table, sa.Column("pricing_source", sa.String(32), nullable=False, server_default="legacy_unverified"))
+        op.add_column(table, sa.Column("fare_source", sa.String(32), nullable=False, server_default="legacy_unverified"))
         op.add_column(table, sa.Column("routing_source", sa.String(32), nullable=False, server_default="unconfigured"))
     for table in ("rides", "deliveries"):
-        op.add_column(table, sa.Column("pricing_source", sa.String(32), nullable=False, server_default="legacy_unverified"))
+        op.add_column(table, sa.Column("fare_source", sa.String(32), nullable=False, server_default="legacy_unverified"))
         op.add_column(table, sa.Column("routing_source", sa.String(32), nullable=False, server_default="unconfigured"))
     op.drop_column("delivery_quotes", "scenario")
     op.create_table(
@@ -98,9 +98,9 @@ def downgrade():
     op.add_column("delivery_quotes", sa.Column("scenario", sa.String(24), nullable=False, server_default="normal"))
     for table in ("rides", "deliveries"):
         op.drop_column(table, "routing_source")
-        op.drop_column(table, "pricing_source")
+        op.drop_column(table, "fare_source")
     for table in ("ride_estimates", "delivery_quotes"):
         op.drop_column(table, "routing_source")
-        op.drop_column(table, "pricing_source")
+        op.drop_column(table, "fare_source")
         op.alter_column(table, "duration_seconds", existing_type=sa.Integer(), nullable=False)
         op.alter_column(table, "distance_meters", existing_type=sa.Integer(), nullable=False)

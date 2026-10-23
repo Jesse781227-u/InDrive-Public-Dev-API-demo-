@@ -1,122 +1,286 @@
-# Ride & Delivery Platform
+# inDrive Developer API Sandbox
 
-An independent concept for a developer platform spanning passenger rides and parcel delivery. The API brings together booking, quoting, lifecycle management, device location, and operational visibility.
+An inDrive-style mobility API with a **peer-to-peer fare model**: the platform
+publishes a recommended minimum fare, the requester proposes what to pay, and
+drivers accept, counter, or decline. The requester chooses.
 
-This project is an independent concept and is not affiliated with Bolt.
+This portfolio project presents an inDrive-style developer integration
+experience. Third-party applications can onboard into a sandbox, receive
+scoped test credentials, call a versioned REST API, inspect usage, manage keys,
+and subscribe to signed webhooks. Rides, drivers, couriers, and progress are
+simulated locally; this project has no live inDrive backend connection. Demo
+products use NGN and `Africa/Lagos`.
 
-Explore the platform:
+## The product
 
-- [Product and API contract](docs/api-contract.md)
-- [Ride and delivery state machines](docs/ride-state-machine.md)
-- [PostgreSQL schema and persistence design](docs/postgresql-schema.md)
-- [API specification PDF](ride-delivery-platform-api-specification.pdf)
+### The operations console
 
-## Platform overview
+`/console` is the operator surface. It is a single-page client over the same
+public API a third party would use.
 
-- **Platform services:** PostgreSQL persists tenant-scoped applications, credentials, products, quotes, rides, deliveries, transitions, events, idempotency records, device assignments, location reports, and outbox jobs. Redis supports rate-limit counters.
-- **Operator-entered:** operators configure products and pricebooks, assign driver summaries, and bind an authorized device to an eligible ride. Assignment details are operator-supplied, not fleet-verified.
-- **Device-reported:** an enrolled, ride-bound device submits its location and lifecycle updates using a short-lived credential. Browser/OS geolocation may combine GPS, Wi-Fi, or other sources. The API validates the payload and records observation and receipt times; it cannot verify the device or sensor source.
-- **Fixtures:** demo products, test pricebooks, and automated-test identities and coordinates are clearly identified as test data.
-- **Not configured:** automated dispatch, courier assignment, routing/ETA, availability, external pricing, notifications, webhooks, and payments have no provider integration. These capabilities remain unavailable rather than returning simulated outcomes.
+| Screen | What it does |
+| --- | --- |
+| **Rides** | Awaiting a guest, awaiting an offer, active, and completed rides, with counts and a card per ride. |
+| **Deliveries** | Awaiting a courier, on the way, and completed deliveries, with counts and a card per delivery. |
+| **New ride** | Pickup, drop-off, ride type, booking mode, passenger and requester details, the recommended fare, and the requester's offer. |
+| **Ride** | The drivers' responses with their price, rating, vehicle, and arrival estimate; accept a counter-offer, make a new offer, or cancel; the fare panel; and the full event history. For a flexible-date ride, the **guest invitation** panel opens the one-time capability and lets the guest pick their time. |
+| **Delivery** | The couriers' responses, the addresses on the route, the agreed price, and the courier's progress from pickup to the recipient. |
+| **Simulation** | The simulation's pace: how long before the offer goes live, how long it stays open, how fast a ride progresses, and how many drivers respond. |
 
-## Capabilities
+Everything simulated is labelled as simulated — in the header, on the ride,
+and on the dispatch state. The console refreshes itself, because the
+simulation moves on its own.
 
-- Scoped application authentication, tenant/environment isolation, stable JSON errors, request IDs, migrations, and Redis-backed rate limiting.
-- Distinct ride and delivery quoting and booking flows, cursor-paginated resources and events, cancellation and rescheduling, guest time selection, and idempotent mutations.
-- Operator-configured fixed pricebooks. Routing, distance, duration, and availability are not inferred.
-- Ordered, freshness- and accuracy-validated device location reports, retry-safe persistence, and ride lifecycle updates under scoped device credentials.
-- Browser location client at `/driver-client`; the driver explicitly requests a single OS/browser reading. Its short-lived credential is cleared before the request.
-- PostgreSQL-backed request observations and protected `/internal/metrics` for request latency and errors, queue depth and age, location freshness, and ride transitions.
+### The fare model
 
-The platform separates current capabilities from planned extensions. Dispatch, courier operations, provider adapters, SMS/email, payment, webhook delivery, a native driver app, and full operator identity management are not implemented.
+This is the part that makes the product different from a fixed-price one.
 
-## Local setup
+| | A fixed-price platform | inDrive experience |
+| --- | --- | --- |
+| Quote | A price range looked up | **One recommended minimum fare** |
+| Booking | A price, settled | **An offer**, which drivers may counter |
+| Driver | Assigned by a dispatcher | **Responds to the offer**; the requester chooses |
+| Price changes | Never | **Only while the offer is open** |
+| Records | One booking | The booking, **and every driver's response to it** |
 
-Requires Python 3.11 or later, PostgreSQL 15+, and Redis. Set stable `CREDENTIAL_PEPPER`, `GUEST_TOKEN_ENCRYPTION_KEY`, and `METRICS_TOKEN` values through a secret manager; the encryption key must decode to 32 bytes. Local seed products use a clearly labeled test-fixture pricebook.
+A counter-offer is a priced response from a distinct driver, so it is a
+first-class record (`ride_offers`). The price that was refused stays
+auditable next to the price that was agreed, and the requester can always see
+what the alternatives were.
+
+### The delivery surface
+
+Parcel delivery follows the same peer-to-peer shape as a ride, and it is
+modelled on inDrive's business delivery:
+
+- **Up to three addresses with one courier.** A delivery is a list of stops,
+  not a single drop-off.
+- **The courier is chosen by the sender**, by price, rating, and arrival time,
+  exactly as a driver is.
+- **The price is offered, not looked up.** The platform publishes a recommended
+  minimum; the sender proposes; the couriers counter.
+- **The parcel is tracked from pickup to delivery.** The courier's journey
+  passes through the handoffs that matter: arriving at the pickup, waiting
+  for the sender, the parcel being picked up, the journey, arriving at the
+  drop-off, and the recipient.
+
+### The simulation
+
+The simulation is deterministic: the same ride always produces the same
+responses, so a scenario can be reproduced and a test can assert on it.
+
+1. The requester proposes a fare. It may not be below the recommended minimum.
+2. The offer goes live. The ride is `SEARCHING`, then `OFFERED`.
+3. Simulated drivers respond with counter-offers at their own prices. The
+   ride is `COUNTERED`.
+4. The requester accepts one, or makes a new offer, or does nothing — in which
+   case a driver takes the offer as it stands.
+5. The ride progresses: `DRIVER_ARRIVING`, `DRIVER_ARRIVED`, `TRIP_STARTED`,
+   `COMPLETED`.
+
+A counter is never below the recommended minimum, and a driver who would ask
+for less than the requester offered simply accepts it.
+
+The timings are configuration, so a demo can be slow and watch the
+negotiation, or fast:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `SIMULATION_DISPATCH_DELAY_SECONDS` | `6` | How long before the offer goes live |
+| `SIMULATION_OFFER_WINDOW_SECONDS` | `120` | How long the offer stays open for responses |
+| `SIMULATION_PROGRESS_DELAY_SECONDS` | `8` | How long each step of the ride takes |
+| `SIMULATION_DRIVER_RESPONSE_COUNT` | `3` | How many drivers respond |
+
+These are the starting values. The console's **Simulation** screen changes
+them at runtime, which is how a demonstration is slowed down to watch the
+negotiation or sped up to watch a ride complete. A ride already in flight keeps
+the pace it was given.
+
+### The API
+
+The surface is a normal REST API under `/api/indrive/v1`, with the
+conventions inDrive publishes: opaque resource identifiers, a body
+`idempotency_key` UUID on every mutation, an `etag` on resources with
+`If-Match` for conditional updates, `412` on a stale version, cursor
+pagination under the resource name, and a `meta` error envelope.
+
+```
+GET    /api/indrive/v1/products
+POST   /api/indrive/v1/ride-estimates
+POST   /api/indrive/v1/rides
+GET    /api/indrive/v1/rides
+GET    /api/indrive/v1/rides/{ride_id}
+PATCH  /api/indrive/v1/rides/{ride_id}          accept an offer, re-offer, cancel
+GET    /api/indrive/v1/rides/{ride_id}/offers
+GET    /api/indrive/v1/rides/{ride_id}/location
+POST   /api/indrive/v1/rides/{ride_id}/location
+GET    /api/indrive/v1/rides/{ride_id}/driver
+POST   /api/indrive/v1/rides/{ride_id}/status
+GET    /api/indrive/v1/events
+GET    /api/indrive/v1/events/{event_id}
+GET    /api/indrive/v1/simulation            the simulation's pace
+PATCH  /api/indrive/v1/simulation            change it
+GET    /api/indrive/v1/webhooks ...             event delivery to a subscriber
+GET    /api/indrive/v1/keys                  list app keys (metadata only)
+POST   /api/indrive/v1/keys                  create a scoped key
+DELETE /api/indrive/v1/keys/{key_id}         revoke a key
+GET    /api/indrive/v1/usage                 app-scoped usage summary
+```
+
+The self-service developer entry point is `/developers`. It provisions a
+sandbox application and a one-time test key, and provides app-scoped key
+management and usage endpoints. Start at [`docs/developer-onboarding.md`](docs/developer-onboarding.md)
+for the integration walkthrough and the explicit boundary between this
+simulation and an authorized downstream platform.
+
+Full detail is in [`docs/api-contract.md`](docs/api-contract.md). The product
+itself is described in [`docs/product-contract.md`](docs/product-contract.md).
+
+### The API description
+
+The API describes itself. `src/indrive/openapi.json` is an OpenAPI 3.1
+document covering all 35 versioned API operations, and the running service serves it
+at **`GET /openapi.json`**.
+
+The document is checked into the package rather than generated at run time, and
+the test suite verifies it against the application: every route, every
+operation, and the error codes each operation can actually return. A route
+that is added without being documented, or a documented error that no longer
+exists, fails the build.
+
+**`/docs` renders it.** The reference is drawn by the product itself, from the
+same document, in the same design system as the console. There is no
+third-party renderer and no content delivery network between the reader and
+the specification, so the reference works offline and cannot drift into
+somebody else's styling.
+
+Regenerate it after changing the API:
+
+```powershell
+python scripts\build_openapi.py
+```
+
+## Running it
+
+Requires Python 3.11 or later, PostgreSQL 15+, and Redis.
+
+`TRUSTED_PROXY` defaults to false. Enable it only when the app is reachable
+through exactly one trusted reverse proxy that overwrites or sanitizes
+`X-Forwarded-*` headers; direct callers must not be able to reach the app.
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
-$env:DATABASE_URL = "postgresql+psycopg://localhost:5432/ride_sandbox"
+
+# Generate fresh keys for this local environment; save the printed values for the worker shell too:
+$guestKey = python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+$webhookKey = python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+$env:GUEST_TOKEN_ENCRYPTION_KEY = $guestKey
+$env:WEBHOOK_SECRET_ENCRYPTION_KEY = $webhookKey
+Write-Host "GUEST_TOKEN_ENCRYPTION_KEY=$guestKey"
+Write-Host "WEBHOOK_SECRET_ENCRYPTION_KEY=$webhookKey"
+
+$env:DATABASE_URL = "postgresql+psycopg://localhost:5432/indrive"
 $env:REDIS_URL = "redis://localhost:6379/0"
 $env:APP_ENVIRONMENT = "test"
-python -m flask --app bolt_sandbox:create_app db-upgrade
-python -m flask --app bolt_sandbox:create_app sandbox-create-demo
-python -m flask --app bolt_sandbox:create_app run --debug
+$env:CREDENTIAL_PEPPER = "a-stable-pepper-for-this-deployment"
+$env:METRICS_TOKEN = "a-metrics-token"
+
+python -m flask --app indrive:create_app db-upgrade
+python -m flask --app indrive:create_app create-demo
+python -m flask --app indrive:create_app run --debug --port 5055
 ```
 
-Run the PostgreSQL outbox worker in a separate process for flexible-booking expiry and selected-time bookkeeping:
+Then open `http://localhost:5055/console` and start the worker in a second shell — it is what puts the offer on the table. The second shell must load the same environment variables (run the same `$env:` lines above first, or use a `.env` file):
 
 ```powershell
-python -m flask --app bolt_sandbox:create_app worker
+$env:DATABASE_URL = "postgresql+psycopg://localhost:5432/indrive"
+$env:REDIS_URL = "redis://localhost:6379/0"
+$env:APP_ENVIRONMENT = "test"
+$env:CREDENTIAL_PEPPER = "a-stable-pepper-for-this-deployment"
+# Paste the two generated values printed by the first shell.
+$env:GUEST_TOKEN_ENCRYPTION_KEY = "<paste the guest key printed above>"
+$env:WEBHOOK_SECRET_ENCRYPTION_KEY = "<paste the webhook key printed above>"
+$env:METRICS_TOKEN = "a-metrics-token"
+
+python -m flask --app indrive:create_app worker
 ```
 
-## Deployment topology
-
-Deploy the repository root as two Railway services sharing PostgreSQL and Redis. Railpack detects Python and installs the project dependencies, including Gunicorn.
-
-- **API service:** use [`railpack.json`](railpack.json), which runs the Flask factory under Gunicorn and binds Railway's injected `PORT`. In the service's Railway settings, set the pre-deploy command to `python -m flask --app bolt_sandbox:create_app db-upgrade`, the healthcheck path to `/health/ready`, and a restart policy for failures.
-- **Worker service:** set `RAILPACK_CONFIG_FILE=railpack.worker.json` to use [`railpack.worker.json`](railpack.worker.json). It runs the durable outbox worker as a separate process; do not run the worker in the API web process. Keep this service private and do not configure a public domain.
-
-Configure the API pre-deploy command and healthcheck in Railway service settings; run migrations only from the API service. Railway-provided `postgres://` and `postgresql://` URLs are normalized to the installed psycopg 3 driver.
-
-Set service variables in Railway (do not commit secrets):
-
-| Variable | Value |
+| Command | Purpose |
 | --- | --- |
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (reference the PostgreSQL service name in your project) |
-| `REDIS_URL` | `${{Redis.REDIS_URL}}` (reference the Redis service name in your project) |
-| `APP_ENVIRONMENT` | `live` |
-| `CREDENTIAL_PEPPER` | Stable, high-entropy secret shared by the API and worker services |
-| `GUEST_TOKEN_ENCRYPTION_KEY` | Stable URL-safe Base64 encoding of exactly 32 random bytes; shared by the API and worker |
-| `METRICS_TOKEN` | High-entropy secret for `/internal/metrics` |
-| `DRIVER_LOCATION_MAX_ACCURACY_METERS` | Optional; defaults to `500` metres |
+| `db-upgrade` | Apply versioned database migrations. |
+| `create-demo` | Create a demo application, ride types, scopes, and a one-time API key. |
+| `worker` / `worker-once` | Run the durable worker, or process one due unit of work. |
+| `retention-run` | Apply the retention policies once and report what was removed. |
+| `provider-status` | Report the configured adapters. |
+| `driver-device-enroll` | Bind a driver summary and device to an eligible ride. |
 
-Use the same `DATABASE_URL`, `REDIS_URL`, `APP_ENVIRONMENT`, and stable secrets on both application services. Set `PORT` only if overriding Railway's injected web-service port. Provision application credentials through the deployment's operator workflow; keep local demo fixtures separate.
+The console opens a short-lived session: the page carries no credential, and
+the browser asks `/console/session` for one that is scoped to the console and
+expires in half an hour. Set `CONSOLE_ACCESS_TOKEN` to require a token
+before a session is issued.
 
-For local diagnostics, `worker-once` processes one due outbox job. The operator assignment command can move an eligible pending ride into `SEARCHING`, assign an operator-provided driver summary, and issue a short-lived token:
+## Layout
 
-```powershell
-python -m flask --app bolt_sandbox:create_app driver-device-enroll `
-  --ride-id ride_... `
-  --display-name "Operator-supplied driver label" `
-  --vehicle-description "Optional limited summary" `
-  --device-name "Registered handset"
+```
+src/indrive/
+  api.py            HTTP surface: routes, validation, idempotency, pagination
+  app.py            application factory, health, metrics, operator commands
+  console.py        the console's short-lived credential
+  dispatch.py       the simulated dispatch lifecycle
+  auth.py           scoped application credentials and driver-device credentials
+  config.py         configuration and fail-closed production validation
+  crypto.py         authenticated encryption for guest capabilities and webhook secrets
+  db.py             ORM model
+  errors.py         the `meta` error envelope
+  events.py         canonical event envelope and wire bytes
+  http.py           bounded HTTP transport with no redirect following
+  providers/        the adapter seam: contracts, and the simulation
+  repository.py     idempotency, quote consumption, event emission, outbox
+  retention.py      retention and deletion policies with an audit trail
+  ride_states.py    ride state machine
+  ride_transitions.py  the single place a ride status changes
+  openapi.json      the OpenAPI description of the public API
+  static/           the console, the reference, the driver tool, the design system
+  webhooks.py       webhook target validation, signing, retry policy
+  webhook_service.py  endpoint management, fan-out, delivery execution
+  worker.py         the durable worker
 ```
 
-The command requires `CREDENTIAL_PEPPER` and prints a one-time device credential with a maximum 24-hour lifetime. Deliver the credential only to the authorized device over a secure channel. Never place it in logs, URLs, source control, or the application bearer-key store.
+## Design system
 
-Open `/driver-client` in a secure browser context (HTTPS or `localhost`) on the authorized device. Enter the API base URL, assigned ride ID, and one-time token, then select **Share current location**. The browser requests permission and sends one device observation with coordinates, observation time, and reported accuracy. The default `DRIVER_LOCATION_MAX_ACCURACY_METERS=500` is an observation-acceptance ceiling, not a ride or delivery distance requirement; readings up to 500 m may support approximate driver visibility. Any future pickup/drop-off confirmation requires a separate, stricter rule and cannot rely on location alone. The API accepts device-reported data; browser/OS location may combine GPS, Wi-Fi, or other sources. The token is cleared before submission. The local HTTP development server is for localhost; remote device access requires HTTPS.
+`src/indrive/static/console.css` holds every token: the palette, the type
+scale, the spacing scale, the radii, the buttons, the form fields, the status
+chips, and the cards. The console and the driver tool both use it, so a change
+to the brand is a change to that one file.
 
-An authorized device posts each reading to `POST /v1/rides/{ride_id}/location` using `Authorization: DriverDevice <one-time-credential>` and JSON such as:
+| Token | Value | Source |
+| --- | --- | --- |
+| Primary green | `#56BC37` | inDrive technology guideline |
+| Dark green | `#3F8E38` | inDrive technology guideline |
+| Lime accent | `#B4ED00` | inDrive technology guideline |
+| Beige ground | `#FFFEF4` | inDrive technology guideline |
+| Charcoal text | `#2F3C45` | inDrive technology guideline |
+| Interface face | Manrope | System alternative to the guideline's CoFo Kak |
+| Display face | Oswald | System alternative to the guideline's Coil |
 
-```json
-{
-  "update_id": "d23c7b3e-b49f-4d75-a559-f7d86ef9d003",
-  "latitude": 52.5201,
-  "longitude": 13.4051,
-  "accuracy_meters": 8.5,
-  "observed_at": "2026-10-16T12:00:00Z"
-}
-```
-
-The device must generate a fresh UUID `update_id` per reading and set `observed_at` to the time the location was observed, not the request send time. The API accepts observations no older than 120 seconds, allows at most 30 seconds of future clock skew, and requires strictly increasing observation timestamps. The GET route returns the reported coordinate, accuracy, device observation time, and server receipt time only while the latest report remains fresh and the ride is location-eligible. No report means location is unavailable; there is no simulated fallback. The example values above are illustrative request shape only, not actual device readings.
-
-The provisioning command creates a test application with two clearly test-fixture products and prints its API key once. Store it securely; only the credential digest is persisted. Database migrations must be applied before provisioning. Availability, routing, ETA, and external pricing remain unconfigured.
-
-Set `METRICS_TOKEN` and scrape `GET /internal/metrics` with `Authorization: Bearer <token>`. Request counts, average latency (milliseconds), HTTP errors (status `400+`), ride transitions, and driver-assignment transitions are rolling-window values over `METRICS_WINDOW_SECONDS` (default 3600 seconds), exported as gauges because they can decrease as observations age out. Assignment transitions are operator/device-reported state changes, not dispatch outcomes. Pending queue depth and oldest age (seconds) are a current PostgreSQL snapshot; location freshness (seconds) is based on the latest persisted device observation. Demo/test is a separate environment series. No provider failure series is emitted because no provider is configured or called.
-
-`GET /health/live` reports process liveness. `GET /health/ready` verifies PostgreSQL and Redis and returns `503` if either is unavailable. It does not expose dependency error details.
-
-Run unit tests:
+## Tests
 
 ```powershell
 python -m pytest
 ```
 
-Regenerate the checked-in specification PDF from the contract and design documents with:
+## What is not built
 
-```powershell
-python scripts\build_spec_pdf.py
-```
+- **No outside system.** There is no ride platform, dispatcher, or messaging
+  route. Every driver, every counter-offer, and every step of a ride is
+  simulated, and the product says so everywhere it shows one.
+- **No payments, invoices, or expense reconciliation.** The expense note is
+  stored so a report could be produced; no report is produced.
+- **No passenger app.** The console is an operator surface. The guest-facing
+  surface is the flexible-date capability in the API, and it is also
+  simulated.
+- **No native driver application.** The driver tool is a page that shares one
+  location reading with the API. It is not a driver app, and the API cannot
+  verify that a reading came from a particular device or sensor.

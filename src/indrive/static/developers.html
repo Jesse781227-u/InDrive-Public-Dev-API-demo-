@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffef4">
+  <title>inDrive Developers | Sandbox</title>
+  <link rel="icon" href="/static/brand/indrive-logo-dark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/console.css">
+  <style>
+    .dev-shell{max-width:1100px;margin:0 auto;padding:2rem 1.25rem 4rem}.dev-top{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:2.5rem}.dev-brand{font-weight:800;color:var(--ink,#2f3c45);text-decoration:none;font-size:1.2rem}.dev-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(280px,.9fr);gap:1.25rem}.dev-card{background:#fff;border:1px solid #e5e7df;border-radius:16px;padding:1.4rem;box-shadow:0 8px 28px #26341c0a}.dev-card h2{margin:.1rem 0 .8rem}.dev-muted{color:#68747a;line-height:1.6}.dev-stack{display:grid;gap:.85rem}.dev-label{display:block;font-weight:650;margin-bottom:.35rem}.dev-field{width:100%;border:1px solid #cdd4cf;border-radius:8px;padding:.7rem;font:inherit}.dev-action{border:0;border-radius:8px;background:#56bc37;color:#14230e;font-family:inherit;font-size:1rem;font-weight:700;padding:.75rem 1rem;cursor:pointer}.dev-action:disabled{opacity:.55;cursor:wait}.dev-dark{background:#25342c;color:#f7f8ee;border-radius:10px;padding:1rem;overflow:auto;white-space:pre-wrap;word-break:break-word}.dev-notice{border-radius:8px;padding:.8rem;background:#f3f7e9;color:#26341c}.dev-notice--error{background:#fff0ed;color:#8b271a}.dev-row{display:flex;align-items:center;justify-content:space-between;gap:.8rem;padding:.8rem 0;border-top:1px solid #edf0eb}.dev-row button{border:1px solid #c96b58;border-radius:7px;background:#fff;color:#9d3728;padding:.45rem .65rem;cursor:pointer}.dev-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.65rem;margin:1rem 0}.dev-stat{background:#f6f7f2;border-radius:9px;padding:.8rem}.dev-stat strong{display:block;font-size:1.3rem}.dev-small{font-size:.85rem}.dev-wide{grid-column:1/-1}.dev-hidden{display:none!important}.dev-links{display:flex;gap:1rem;flex-wrap:wrap}.dev-links a{color:#267822;font-weight:650}@media(max-width:760px){.dev-grid{grid-template-columns:1fr}.dev-wide{grid-column:auto}.dev-shell{padding-top:1rem}.dev-top{align-items:flex-start}}
+  </style>
+</head>
+<body>
+  <main class="dev-shell">
+    <header class="dev-top">
+      <a class="dev-brand" href="/developers"><img src="/static/brand/indrive-logo-dark.svg" alt="inDrive" width="99" height="24"> <span class="chip chip--simulated">Sandbox</span></a>
+      <nav class="dev-links" aria-label="Developer resources"><a href="/docs">API reference</a><a href="/openapi.json">OpenAPI JSON</a><a href="/console">Operations console</a></nav>
+    </header>
+    <section class="dev-grid">
+      <article class="dev-card">
+        <p class="eyebrow">START BUILDING</p>
+        <h1>Connect your app to inDrive</h1>
+        <p class="dev-muted">Create a sandbox application and get a scoped test key. Use the REST API, OpenAPI reference, and webhooks to prototype an integration with inDrive services. Rides, drivers, couriers, and progress are simulated in this portfolio sandbox; it does not connect to live inDrive systems.</p>
+        <form id="signup" class="dev-stack">
+          <label><span class="dev-label">Application name</span><input class="dev-field" name="name" maxlength="120" required placeholder="My booking app"></label>
+          <fieldset class="dev-stack" style="border:1px solid #e5e7df;border-radius:9px;padding:1rem"><legend class="dev-label">Sandbox access</legend>
+            <label><input type="checkbox" name="scopes" value="rides" checked> Ride estimates and ride requests</label>
+            <label><input type="checkbox" name="scopes" value="deliveries"> Delivery quotes and requests</label>
+            <label><input type="checkbox" name="scopes" value="webhooks"> Events and webhooks</label>
+            <span class="dev-muted dev-small">Key management and usage access are included for your sandbox app.</span>
+          </fieldset>
+          <button class="dev-action" type="submit">Create sandbox app</button>
+          <p class="dev-muted dev-small">Sandbox registration is limited by network address. No email is collected. Anyone holding an app key can manage that app's sandbox keys.</p>
+        </form>
+        <div id="signup-message" class="dev-hidden" aria-live="polite"></div>
+        <section id="created" class="dev-hidden dev-stack" aria-live="polite">
+          <div class="dev-notice">Copy the key now. It is shown only once and cannot be recovered.</div>
+          <label><span class="dev-label">Sandbox API key</span><textarea id="new-key" class="dev-field" rows="3" readonly></textarea></label>
+          <button id="copy-key" class="dev-action" type="button">Copy key</button>
+          <div><span class="dev-label">Application ID</span><code id="app-id"></code></div>
+          <pre id="quickstart" class="dev-dark"></pre>
+        </section>
+      </article>
+      <aside class="dev-card">
+        <p class="eyebrow">INTEGRATION CHECKLIST</p>
+        <h2>From key to first request</h2>
+        <ol class="dev-muted">
+          <li>Create a sandbox app and store its test key securely.</li>
+          <li>Call <code>GET /products</code> to discover configured products.</li>
+          <li>Request a fare estimate, then create a ride using the returned quote.</li>
+          <li>Use idempotency keys for mutations and handle structured errors.</li>
+          <li>Subscribe to webhooks and verify the signature against the raw body.</li>
+        </ol>
+        <p class="dev-notice">All fare examples use NGN minor units: <code>50000</code> means ₦500.00. Service times use <code>Africa/Lagos</code>.</p>
+      </aside>
+      <section class="dev-card dev-wide">
+        <p class="eyebrow">APP TOOLBOX</p>
+        <h2>Keys and API usage</h2>
+        <p class="dev-muted">Paste a sandbox key to inspect recent usage, create a restricted key, or revoke an old key. This demo toolbox holds the key in page memory only. For your own website, keep API keys on your server and call the inDrive sandbox from your backend.</p>
+        <div class="dev-stack">
+          <label><span class="dev-label">Sandbox key</span><input id="manage-key" class="dev-field" type="password" autocomplete="off" placeholder="sk_test_…"></label>
+          <div class="dev-links"><button id="load-toolbox" class="dev-action" type="button">Load app usage and keys</button><button id="new-managed-key" class="dev-action" type="button">Create another key</button></div>
+          <div id="toolbox-message" class="dev-hidden" aria-live="polite"></div>
+        </div>
+        <div id="usage" class="dev-hidden">
+          <div class="dev-stats"><div class="dev-stat"><span class="dev-muted">Requests</span><strong id="usage-requests">0</strong></div><div class="dev-stat"><span class="dev-muted">Errors</span><strong id="usage-errors">0</strong></div><div class="dev-stat"><span class="dev-muted">Limit</span><strong id="usage-limit">—</strong><span class="dev-small">per minute</span></div></div>
+          <h3>API keys</h3><div id="keys"></div>
+        </div>
+        <div id="managed-key-result" class="dev-hidden dev-stack"><div class="dev-notice">Save this secret. Key listings never reveal it; the same idempotency key can replay this creation response.</div><textarea id="managed-key-value" class="dev-field" rows="3" readonly></textarea><button id="copy-managed-key" class="dev-action" type="button">Copy new key</button></div>
+      </section>
+    </section>
+  </main>
+  <script src="/static/developers.js"></script>
+</body>
+</html>

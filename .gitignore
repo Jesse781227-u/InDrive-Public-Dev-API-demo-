@@ -53,3 +53,6 @@ secrets/
 *.key
 *.p12
 *.pfx
+
+# Redis snapshot files, if a local server runs in the project directory
+dump.rdb
