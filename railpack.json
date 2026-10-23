@@ -1,5 +1,14 @@
 {
   "$schema": "https://schema.railpack.com",
   "provider": "python",
-  "startCommand": "gunicorn --bind 0.0.0.0:${PORT} 'indrive:create_app()'"
+  "deploy": {
+    "preDeployCommand": [
+      "python -m flask --app indrive:create_app db-upgrade"
+    ],
+    "startCommand": "gunicorn --bind 0.0.0.0:${PORT} 'indrive:create_app()'",
+    "healthcheckPath": "/health/ready",
+    "healthcheckTimeout": 300,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 10
+  }
 }
