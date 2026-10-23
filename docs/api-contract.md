@@ -1,8 +1,8 @@
-# RideOps API Contract
+# inDrive Developer API Contract
 
-This contract defines the HTTP surface of the RideOps product: product discovery, fare estimates, booking, negotiation, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
+This contract defines the simulated inDrive developer API surface: product discovery, fare estimates, booking, negotiation, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
 
-**Status.** This document describes the product's own API. The product is standalone: it is not integrated with any ride platform, and the behaviour below is produced by a local simulation. The product design is set out in [`product-contract.md`](product-contract.md).
+**Status.** This portfolio sandbox demonstrates an inDrive-style API integration. No live inDrive service is connected; the behaviour below is produced by a local simulation. The product design is set out in [`product-contract.md`](product-contract.md).
 
 ## 1. Contract choices
 
@@ -12,7 +12,7 @@ Use `POST /v1/ride-estimates` and `POST /v1/delivery-quotes`, not one polymorphi
 
 ### Shared contract conventions
 
-- All resource routes begin `/api/ride-ops/v1`. The URL convention is `/api/{namespace}/v1/{resource}`; the namespace separates APIs developed by different teams, and this product is one.
+- All resource routes begin `/api/indrive/v1`. The URL convention is `/api/{namespace}/v1/{resource}`; the namespace separates APIs developed by different teams, and this product is one.
 - App/environment-scoped API key or client-credentials auth. Separate `test` and `live`.
 - **Live mutations can be made read-only.** A deployment sets `LIVE_MUTATIONS_ENABLED=false` to refuse `/v1` mutations in the `live` environment with `403 environment_read_only`.
 - Example scopes: `products:read`, `ride_estimates:write`, `delivery_quotes:write`, `rides:read`, `rides:write`, `deliveries:read`, `deliveries:write`, `webhooks:read`, `webhooks:write`, `events:read`, `keys:read`, `keys:write`, `applications:read`, `applications:write`. Scope does not imply another scope.
@@ -47,13 +47,13 @@ from. A fare that cannot name its source is not issued.
 
 The negotiation itself is visible:
 
-- `GET /api/ride-ops/v1/rides/{ride_id}/offers` lists the drivers' responses:
+- `GET /api/indrive/v1/rides/{ride_id}/offers` lists the drivers' responses:
   who responded, what they asked for, their rating, their vehicle, their
   arrival estimate, and whether the offer is still open.
-- `PATCH /api/ride-ops/v1/rides/{ride_id}` with `{"accepted_offer_id": "..."}`
+- `PATCH /api/indrive/v1/rides/{ride_id}` with `{"accepted_offer_id": "..."}`
   accepts one counter-offer. The ride becomes `DRIVER_ASSIGNED` and
   `fare.agreed` is set.
-- `PATCH /api/ride-ops/v1/rides/{ride_id}` with `{"offered_fare": 900}` makes
+- `PATCH /api/indrive/v1/rides/{ride_id}` with `{"offered_fare": 900}` makes
   a new offer instead. The ride returns to `OFFERED` and the previous offers
   are closed.
 - **The fare cannot be changed once the ride is `DRIVER_ASSIGNED`.** This
@@ -64,7 +64,7 @@ A quote does not reserve a driver.
 
 ### The dispatch is simulated
 
-`POST /api/ride-ops/v1/rides` returns `202 Accepted`. It commits the ride, its transition, its event, and any webhook delivery intent, and then queues durable work for the worker. The worker puts the offer on the table and collects the simulated drivers' responses, outside any lock-holding transaction.
+`POST /api/indrive/v1/rides` returns `202 Accepted`. It commits the ride, its transition, its event, and any webhook delivery intent, and then queues durable work for the worker. The worker puts the offer on the table and collects the simulated drivers' responses, outside any lock-holding transaction.
 
 The dispatch is idempotent: a ride's identifier determines its responses exactly, so a replayed ride is the same ride.
 
@@ -83,57 +83,58 @@ A dispatch failure is never converted into a successful-looking state.
 
 ## 2. v1 endpoint map
 
-**Status** lists the success code. Every route requires valid app/environment auth except scoped guest action routes and explicitly labeled control-plane operations.
+**Status** lists the success code. Every v1 route requires valid app/environment auth except scoped guest action routes. The `/developers` sandbox signup endpoint is public, test-only, and rate-limited.
 
 This table is the v1 contract. The implementation status of each route is summarised in the README. No outside ride platform, dispatcher, or messaging route is connected: the dispatch and the passenger messaging are produced by the local simulation.
 
 | Method | Path | Purpose | Required scope | Success |
 |---|---|---|---|---|
-| (control plane) | Local admin/provisioner: create app/environment, grant scopes, seed products/policies, issue initial credentials | Not a public ride/delivery API route. App provisioning and live enablement are operator actions. | Operator role | N/A |
-| `POST` | `/api/ride-ops/v1/oauth/token` | App client-credentials token. **Not implemented.** The repository issues scoped application bearer keys instead. | Client credentials | `200` |
-| `GET` | `/api/ride-ops/v1/applications/me` | Read authenticated app/environment. **Not implemented.** | `applications:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/applications/me` | Update allowed app metadata. **Not implemented.** | `applications:write` | `200` |
-| `GET` | `/api/ride-ops/v1/applications/me/api-keys` | List credential metadata. **Not implemented.** | `keys:read` | `200` |
-| `POST` | `/api/ride-ops/v1/applications/me/api-keys` | Create key; secret returned once. **Not implemented.** Provisioning is an operator action today. | `keys:write` | `201` |
-| `POST` | `/api/ride-ops/v1/applications/me/api-keys/{key_id}/rotate` | Rotate key. **Not implemented.** | `keys:write` | `201` |
-| `DELETE` | `/api/ride-ops/v1/applications/me/api-keys/{key_id}` | Revoke key. **Not implemented.** | `keys:write` | `204` |
-| `GET` | `/api/ride-ops/v1/products` | List the configured products, optionally filtered by `service_type` (`ride` or `delivery`). | `products:read` | `200` |
-| `GET` | `/api/ride-ops/v1/products/{product_id}` | Read product/capability summary. | `products:read` | `200` |
-| `POST` | `/api/ride-ops/v1/ride-estimates` | Quote passenger journey for selected ride product and booking mode. | `ride_estimates:write` | `201` |
-| `POST` | `/api/ride-ops/v1/delivery-quotes` | Quote parcel movement for delivery product and package; the response carries the recommended minimum fare and its source, and the package is checked against the product policy. | `delivery_quotes:write` | `201` |
-| `POST` | `/api/ride-ops/v1/rides` | Create on-demand, fixed scheduled, or flexible-date guest ride from one ride estimate. | `rides:write` | `202` |
-| `GET` | `/api/ride-ops/v1/rides` | List rides owned by the authenticated application/environment, newest first with a signed opaque cursor. | `rides:read` | `200` |
-| `GET` | `/api/ride-ops/v1/rides/{ride_id}` | Read owned ride. | `rides:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/rides/{ride_id}` | Update a ride: cancel it, reschedule it, accept a driver offer, or make a new offer. The operation is selected by the body, not by a verb in the path. | `rides:write` | `200` |
-| `GET` | `/api/ride-ops/v1/rides/{ride_id}/offers` | List the drivers' responses to the requester's fare offer. | `rides:read` | `200` |
-| `POST` | `/api/ride-ops/v1/rides/{ride_id}/location` | Ingest one authorized, ride-bound device-reported location observation. | Dedicated short-lived device credential (`rides:location:write`) | `201` |
-| `POST` | `/api/ride-ops/v1/rides/{ride_id}/status` | Apply the next allowed lifecycle transition from the assigned device. | Dedicated short-lived device credential (`rides:lifecycle:write`) | `202` |
-| `GET` | `/api/ride-ops/v1/rides/{ride_id}/location` | Read latest sufficiently fresh device-reported location only in an eligible ride state. | `rides:read` | `200` |
-| `GET` | `/api/ride-ops/v1/rides/{ride_id}/driver` | Read limited assigned driver summary through ride ownership. | `rides:read` | `200` |
-| `POST` | `/api/ride-ops/v1/guest-bookings/select-time` | Consume one-use flexible-booking capability; `Authorization: GuestAction <token>`, no ride ID in path. | Single-purpose guest capability; no app credential or OAuth scope | `200` |
-| `POST` | `/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve` | Retrieve a guest action capability from the local test control plane. Test-only, app-scoped and audited. | `rides:read` | `200` |
-| `POST` | `/api/ride-ops/v1/deliveries` | Create parcel delivery from one delivery quote; the sender's offer becomes the recommended minimum or the proposed fare. | `deliveries:write` | `202` |
-| `GET` | `/api/ride-ops/v1/deliveries` | List app deliveries, cursor-paginated. | `deliveries:read` | `200` |
-| `GET` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Read owned delivery. | `deliveries:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Update a delivery; cancellation only. | `deliveries:write` | `200` |
-| `POST` | `/api/ride-ops/v1/webhooks` | Create HTTPS event endpoint; signing secret shown once. | `webhooks:write` | `201` |
-| `GET` | `/api/ride-ops/v1/webhooks` | List endpoints. | `webhooks:read` | `200` |
-| `GET` | `/api/ride-ops/v1/webhooks/{webhook_id}` | Read endpoint metadata. | `webhooks:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/webhooks/{webhook_id}` | Update URL/subscriptions/enablement. | `webhooks:write` | `200` |
-| `DELETE` | `/api/ride-ops/v1/webhooks/{webhook_id}` | Disable endpoint without deleting event history. | `webhooks:write` | `204` |
-| `POST` | `/api/ride-ops/v1/webhooks/{webhook_id}/rotate-secret` | Rotate signing secret and disclose overlap. | `webhooks:write` | `200` |
-| `GET` | `/api/ride-ops/v1/webhooks/{webhook_id}/deliveries` | Inspect delivery records/attempt status. | `webhooks:read` | `200` |
-| `POST` | `/api/ride-ops/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` | Queue manual replay. | `webhooks:write` | `202` |
-| `GET` | `/api/ride-ops/v1/events` | App event feed; filters by event type/resource/date. | `events:read` | `200` |
-| `GET` | `/api/ride-ops/v1/events/{event_id}` | Read immutable event. | `events:read` | `200` |
-| `GET` | `/api/ride-ops/v1/simulation` | Read the simulation's pace. | `simulation:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/simulation` | Change the simulation's pace. | `simulation:write` | `200` |
+| `POST` | `/developers/api/apps` | Create a sandbox app, select API areas, and issue its initial one-time test key. Public, rate-limited; creates only the `test` environment. | None; source-network limit | `201` |
+| (operator control plane) | Provision live applications, environments, scopes and products | Operator action; public signup never grants live access. | Operator role | N/A |
+| `POST` | `/api/indrive/v1/oauth/token` | App client-credentials token. **Not implemented.** The repository issues scoped application bearer keys instead. | Client credentials | `200` |
+| `GET` | `/api/indrive/v1/applications/me` | Read authenticated app/environment. **Not implemented.** | `applications:read` | `200` |
+| `PATCH` | `/api/indrive/v1/applications/me` | Update allowed app metadata. **Not implemented.** | `applications:write` | `200` |
+| `GET` | `/api/indrive/v1/keys` | List app key metadata and scopes; never returns secrets. | `keys:read` | `200` |
+| `POST` | `/api/indrive/v1/keys` | Create a key with a subset of the calling key's scopes; secret returned once and encrypted for idempotent replay. | `keys:write` | `201` |
+| `DELETE` | `/api/indrive/v1/keys/{key_id}` | Revoke an app key. | `keys:write` | `200` |
+| `GET` | `/api/indrive/v1/usage` | Read recent usage by endpoint for this app/environment. | `usage:read` | `200` |
+| `GET` | `/api/indrive/v1/products` | List the configured products, optionally filtered by `service_type` (`ride` or `delivery`). | `products:read` | `200` |
+| `GET` | `/api/indrive/v1/products/{product_id}` | Read product/capability summary. | `products:read` | `200` |
+| `POST` | `/api/indrive/v1/ride-estimates` | Quote passenger journey for selected ride product and booking mode. | `ride_estimates:write` | `201` |
+| `POST` | `/api/indrive/v1/delivery-quotes` | Quote parcel movement for delivery product and package; the response carries the recommended minimum fare and its source, and the package is checked against the product policy. | `delivery_quotes:write` | `201` |
+| `POST` | `/api/indrive/v1/rides` | Create on-demand, fixed scheduled, or flexible-date guest ride from one ride estimate. | `rides:write` | `202` |
+| `GET` | `/api/indrive/v1/rides` | List rides owned by the authenticated application/environment, newest first with a signed opaque cursor. | `rides:read` | `200` |
+| `GET` | `/api/indrive/v1/rides/{ride_id}` | Read owned ride. | `rides:read` | `200` |
+| `PATCH` | `/api/indrive/v1/rides/{ride_id}` | Update a ride: cancel it, reschedule it, accept a driver offer, or make a new offer. The operation is selected by the body, not by a verb in the path. | `rides:write` | `200` |
+| `GET` | `/api/indrive/v1/rides/{ride_id}/offers` | List the drivers' responses to the requester's fare offer. | `rides:read` | `200` |
+| `POST` | `/api/indrive/v1/rides/{ride_id}/location` | Ingest one authorized, ride-bound device-reported location observation. | Dedicated short-lived device credential (`rides:location:write`) | `201` |
+| `POST` | `/api/indrive/v1/rides/{ride_id}/status` | Apply the next allowed lifecycle transition from the assigned device. | Dedicated short-lived device credential (`rides:lifecycle:write`) | `202` |
+| `GET` | `/api/indrive/v1/rides/{ride_id}/location` | Read latest sufficiently fresh device-reported location only in an eligible ride state. | `rides:read` | `200` |
+| `GET` | `/api/indrive/v1/rides/{ride_id}/driver` | Read limited assigned driver summary through ride ownership. | `rides:read` | `200` |
+| `POST` | `/api/indrive/v1/guest-bookings/select-time` | Consume one-use flexible-booking capability; `Authorization: GuestAction <token>`, no ride ID in path. | Single-purpose guest capability; no app credential or OAuth scope | `200` |
+| `POST` | `/api/indrive/v1/test/guest-notifications/{notification_id}/retrieve` | Retrieve a guest action capability from the local test control plane. Test-only, app-scoped and audited. | `rides:read` | `200` |
+| `POST` | `/api/indrive/v1/deliveries` | Create parcel delivery from one delivery quote; the sender's offer becomes the recommended minimum or the proposed fare. | `deliveries:write` | `202` |
+| `GET` | `/api/indrive/v1/deliveries` | List app deliveries, cursor-paginated. | `deliveries:read` | `200` |
+| `GET` | `/api/indrive/v1/deliveries/{delivery_id}` | Read owned delivery. | `deliveries:read` | `200` |
+| `PATCH` | `/api/indrive/v1/deliveries/{delivery_id}` | Update a delivery; cancellation only. | `deliveries:write` | `200` |
+| `POST` | `/api/indrive/v1/webhooks` | Create HTTPS event endpoint; signing secret shown once. | `webhooks:write` | `201` |
+| `GET` | `/api/indrive/v1/webhooks` | List endpoints. | `webhooks:read` | `200` |
+| `GET` | `/api/indrive/v1/webhooks/{webhook_id}` | Read endpoint metadata. | `webhooks:read` | `200` |
+| `PATCH` | `/api/indrive/v1/webhooks/{webhook_id}` | Update URL/subscriptions/enablement. | `webhooks:write` | `200` |
+| `DELETE` | `/api/indrive/v1/webhooks/{webhook_id}` | Disable endpoint without deleting event history. | `webhooks:write` | `204` |
+| `POST` | `/api/indrive/v1/webhooks/{webhook_id}/rotate-secret` | Rotate signing secret and disclose overlap. | `webhooks:write` | `200` |
+| `GET` | `/api/indrive/v1/webhooks/{webhook_id}/deliveries` | Inspect delivery records/attempt status. | `webhooks:read` | `200` |
+| `POST` | `/api/indrive/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` | Queue manual replay. | `webhooks:write` | `202` |
+| `GET` | `/api/indrive/v1/events` | App event feed; filters by event type/resource/date. | `events:read` | `200` |
+| `GET` | `/api/indrive/v1/events/{event_id}` | Read immutable event. | `events:read` | `200` |
+| `GET` | `/api/indrive/v1/simulation` | Read the simulation's pace. | `simulation:read` | `200` |
+| `PATCH` | `/api/indrive/v1/simulation` | Change the simulation's pace. | `simulation:write` | `200` |
 
 No driver/courier directory, direct messaging, passenger account, payment, routing, or booking marketplace is included.
 
 ### Disabling the delivery surface
 
-`DELIVERY_SURFACE_ENABLED=false` takes the parcel-delivery routes out of service. They then return `403 delivery_surface_deferred`, and delivery products are omitted from `GET /v1/products`. The delivery code is retained, not removed: it is the first thing to bring back when the delivery scope is agreed.
+`DELIVERY_SURFACE_ENABLED=false` takes the parcel-delivery routes out of service. They then return `403 delivery_surface_deferred`, and delivery products are omitted from `GET /v1/products`. When enabled, delivery negotiation and courier progress are simulated locally; no courier network is connected.
 
 Ride monitoring responses reuse the same safe ride serialization as `GET /v1/rides/{ride_id}`. `GET /v1/rides` returns `{data: [...], has_more, next_cursor}`; cursor payloads are signed, time/id ordered, and bound to the authenticated application and environment. Driver summaries expose only a display label, optional vehicle description, and assignment timestamp; they contain no database or device identifier. App-facing driver/location reads return `404 resource_not_found` outside the caller's tenant/environment, `409 ride_terminal` after a terminal state, and `409 ride_driver_unassigned` when no assignment exists. Location reads also require state `DRIVER_ASSIGNED`, `DRIVER_ARRIVING`, `DRIVER_ARRIVED`, or `TRIP_STARTED`; other states, missing reports, or a report older than 120 seconds return `409 ride_location_unavailable`.
 
@@ -146,6 +147,8 @@ Ride list/detail/driver/location and device status writes are implemented. An op
 `POST /v1/rides/{ride_id}/status` accepts `{"update_id":"<uuid>","status":"DRIVER_ARRIVING"}` from the ride-bound device credential. Only the next allowed transition is accepted; retries with the same update UUID and target replay safely. Ride lifecycle/status timestamps are server receipt times. The device endpoint does not authorize assignment or dispatch by itself.
 
 `GET /internal/metrics` is a separate operational endpoint, not part of `/v1`. It requires the configured `METRICS_TOKEN` bearer secret and reports PostgreSQL-persisted request observations, pending outbox jobs, device-location observation age, and ride transitions. Counts over `METRICS_WINDOW_SECONDS` are rolling-window gauges, not monotonic counters; HTTP error counts include statuses `400` and above. Assignment transitions are persisted operator/device-reported state changes, not dispatch outcomes. It does not include personal labels. If the token is unset, metrics are unavailable (`503`).
+
+`GET /v1/usage?days=7` is the app-facing subset: request and error totals grouped by endpoint for the authenticated application/environment, over 1–30 days. It also reports the configured per-app, per-endpoint requests-per-minute ceiling. This is telemetry, not billing or a commercial quota system. Signup and setup instructions are at [`developer-onboarding.md`](developer-onboarding.md).
 
 ## 3. Request and response shapes
 
@@ -163,8 +166,8 @@ Examples use placeholder values and are intentionally nonfunctional. Sample IDs,
       "booking_modes": ["on_demand", "scheduled", "flexible_date"],
       "stops_supported": true
     },
-    "service_area": {"id": "area_sample", "timezone": "Europe/Example"},
-    "currency": "EUR",
+    "service_area": {"id": "area_sample", "timezone": "Africa/Lagos"},
+    "currency": "NGN",
     "availability": "unconfigured",
     "availability_source": "local_simulation",
     "environment": "test"
@@ -185,7 +188,7 @@ Delivery products use `service_type: "delivery"` and `capabilities.package_const
   "product_id": "prd_ride_sample",
   "booking_mode": "flexible_date",
   "booked_local_date": "2026-11-10",
-  "timezone": "Europe/Example",
+  "timezone": "Africa/Lagos",
   "pickup": {"latitude": 52.52, "longitude": 13.405, "address": "Sample pickup"},
   "dropoff": {"latitude": 52.51, "longitude": 13.39},
   "stops": []
@@ -255,7 +258,7 @@ Guest time selection uses `Authorization: GuestAction <single-use-token>`, a req
 {
   "local_date": "2026-11-10",
   "local_time": "14:30:00",
-  "timezone": "Europe/Example",
+  "timezone": "Africa/Lagos",
   "utc_offset": "+01:00"
 }
 ```
@@ -349,13 +352,13 @@ Delivery headers:
 
 | Header | Value |
 | --- | --- |
-| `X-RideOps-Event-Id` | The event's public identifier. |
-| `X-RideOps-Event-Type` | The event type. |
-| `X-RideOps-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
-| `X-RideOps-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
-| `X-RideOps-Signature-Version` | The secret version that signed the request. |
-| `X-RideOps-Delivery-Id` | The delivery's public identifier. |
-| `X-RideOps-Attempt` | The attempt number, starting at 1. |
+| `X-inDrive-Event-Id` | The event's public identifier. |
+| `X-inDrive-Event-Type` | The event type. |
+| `X-inDrive-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
+| `X-inDrive-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
+| `X-inDrive-Signature-Version` | The secret version that signed the request. |
+| `X-inDrive-Delivery-Id` | The delivery's public identifier. |
+| `X-inDrive-Attempt` | The attempt number, starting at 1. |
 
 Rules:
 

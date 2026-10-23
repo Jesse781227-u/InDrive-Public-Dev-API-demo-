@@ -14,10 +14,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from rideops import create_app
+from indrive import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "rideops" / "static"
+STATIC = ROOT / "src" / "indrive" / "static"
 CONSOLE_JS = STATIC / "console.js"
 CONSOLE_HTML = STATIC / "console.html"
 
@@ -49,7 +49,7 @@ class ConsolePageTests(unittest.TestCase):
         response = self.client.get("/console")
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn("RideOps console", body)
+        self.assertIn("inDrive console", body)
         self.assertIn("id=\"view\"", body)
 
     def test_the_console_carries_no_credential(self):
@@ -81,7 +81,7 @@ class ConsolePageTests(unittest.TestCase):
         self.assertIn("sessionUrl", source)
         self.assertIn("openSession", source)
         # The API base is relative, so the console works wherever it is served.
-        self.assertIn('apiBase: "/api/ride-ops/v1"', CONSOLE_HTML.read_text(encoding="utf-8"))
+        self.assertIn('apiBase: "/api/indrive/v1"', CONSOLE_HTML.read_text(encoding="utf-8"))
 
     def test_the_console_does_not_use_the_removed_field_names(self):
         """The contract changed; the console must have changed with it."""

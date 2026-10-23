@@ -3,9 +3,9 @@ requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rideops"
+name = "indrive-api-sandbox"
 version = "1.0.0"
-description = "Ride operations product with a peer-to-peer fare model, an operations console, and a fully simulated dispatch"
+description = "inDrive-style mobility API sandbox with peer-to-peer fare negotiation and simulated dispatch"
 requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.1,<4",
@@ -20,6 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8,<9",
+    "python-dotenv>=1.0,<2",
     "reportlab>=4,<5",
 ]
 
@@ -31,4 +32,4 @@ pythonpath = ["src"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-rideops = ["openapi.json"]
+indrive = ["openapi.json", "static/*", "static/brand/*"]

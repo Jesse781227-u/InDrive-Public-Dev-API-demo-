@@ -1,28 +1,30 @@
-# RideOps Product Contract
+# inDrive Developer Sandbox Product Contract
 
-**Status: the product's own design. It is not a third-party contract, and it
-is not a description of anyone else's API.**
+**Status: portfolio product concept. The routes and schemas below describe
+this simulated implementation, not a live or official inDrive API contract.**
 
-There is no integrated party. No ride platform, dispatcher, passenger messaging
-route, or payment provider is connected to this product. What follows is what
-the product does, what it guarantees, and what it deliberately does not do.
+No live ride platform, dispatcher, passenger messaging route, or payment
+provider is connected. What follows is what this inDrive-style simulation
+does, what it guarantees, and what it deliberately does not do.
 
-The visual language and the API conventions are modelled on inDrive's published
-product and engineering guidance, because the product is designed to feel
-native to that ecosystem. See the brand note in the README.
+This portfolio implementation presents an inDrive-style product and
+developer experience. It is a local simulation and does not connect to a live
+inDrive backend or claim production authorization.
 
 ---
 
 ## 1. What the product is
 
-A ride operations product built around a peer-to-peer fare. The platform
+An inDrive-style mobility product built around a peer-to-peer fare. The platform
 publishes a **recommended minimum bidding fare** for a route. The requester
 proposes what to pay. Drivers **accept, counter, or decline** that proposal.
 The requester chooses among the responses.
 
-The product is two things at once:
+The product is a developer-facing sandbox and an operator tool:
 
 - a **public HTTP API** that a business client uses to create and track rides;
+- a **developer onboarding page** that provisions test apps, scoped keys, and
+  app-scoped usage visibility;
 - an **operator console** that shows the same rides, the drivers' responses,
   and the history, and lets an operator act on them.
 
@@ -107,8 +109,10 @@ The price cannot change once a courier has been chosen.
 
 ## 3. The API description
 
-The API describes itself. `src/rideops/openapi.json` is an OpenAPI 3.1
-document, served at `GET /openapi.json`, covering all 29 public operations.
+The API describes itself. `src/indrive/openapi.json` is an OpenAPI 3.1
+document, served at `GET /openapi.json`, covering the versioned API operations,
+including key lifecycle and app usage. The self-service sandbox onboarding
+flow lives at `/developers`.
 
 The document is checked in and verified against the application by the test
 suite: the routes, the operations, and the error codes each operation can
@@ -129,7 +133,7 @@ meant to sit inside that ecosystem.
 
 | Concern | Rule |
 | --- | --- |
-| URL shape | `/api/{namespace}/v1/{plural-resource}/{id}`. The namespace is `ride-ops`. |
+| URL shape | `/api/{namespace}/v1/{plural-resource}/{id}`. The namespace is `indrive`. |
 | Authentication | Bearer credential. Missing, expired, or invalid is `401`. |
 | Idempotency | The client generates a UUID and passes it as `idempotency_key` in the request body. The `Idempotency-Key` header is accepted as an alternative. A same-key, different-body retry is `409 idempotency_key_reused`. |
 | Conditional updates | Resources carry an `etag`. `PATCH` may return it in `If-Match`; a mismatch is `412 precondition_failed`. |
@@ -257,14 +261,16 @@ can replay it. Per-endpoint, per-resource order is preserved.
 
 | Not done | Why |
 | --- | --- |
-| Connect to a ride platform, dispatcher, or messaging route | There is none. Everything is simulated and labelled as such. |
+| Connect to inDrive or another real ride platform, dispatcher, or messaging route | This portfolio project has no credentials or authorized provider integration. Its rides and delivery lifecycle are simulated. |
 | Take payments or produce invoices | Out of scope. The expense note is stored so a report could be produced later. |
-| Run a parcel delivery lifecycle | The surface is a quote, a request, a read, and a cancel, and it is off by default. |
+| Connect to live couriers or parcel networks | The delivery lifecycle is implemented with simulated courier responses and progress. |
 | Ship a passenger application | The guest-facing surface is the flexible-date capability, and it is also simulated. |
 | Ship a driver application | The driver tool shares one reading from a browser. |
 | Verify a device, a sensor, or a driver | The API trusts the authorised request and says so. |
-| Decide who may book, and under what policy | There is no tenant policy model. One application, one environment. |
-| Authenticate operators against an identity provider | The console uses a shared access token and a short-lived scoped credential. |
+| Offer identity-backed developer organizations or account recovery | Sandbox registration issues an app key without collecting email; the key holder manages app credentials. |
+| Provision production apps self-service | Public onboarding creates a test environment only; live apps and products remain operator provisioned. |
+| Authenticate console operators against an identity provider | The operator console uses a shared access token and a short-lived scoped credential. |
+| Bill for API usage or provide commercial quotas | Usage is telemetry and rate limits are configured per app/endpoint; there is no billing system. |
 
 ## 10. If this were to connect to a real platform
 

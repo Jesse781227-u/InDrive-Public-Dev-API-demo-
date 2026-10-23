@@ -1,21 +1,15 @@
-# RideOps
+# inDrive Developer API Sandbox
 
-A ride operations product with a **peer-to-peer fare model**: the platform
+An inDrive-style mobility API with a **peer-to-peer fare model**: the platform
 publishes a recommended minimum fare, the requester proposes what to pay, and
 drivers accept, counter, or decline. The requester chooses.
 
-It is a standalone build. Rides, driver responses, and ride progress are
-produced by a local simulation — there is no ride platform, dispatcher, or
-messaging route connected, and the product never claims otherwise. The
-interface, the API conventions, and the visual language are modelled on
-inDrive's published product and engineering guidance so the product feels
-native to that ecosystem.
-
-> **Brand.** The visual system follows inDrive's published technology
-> guideline (palette, type, spacing) and the header uses inDrive's official
-> logo asset, which is inDrive's trademark. That is a reference, not a
-> licence: before this is shown to anyone outside the team, decide whether the
-> product should carry that mark, use a wordmark, or be re-skinned.
+This portfolio project presents an inDrive-style developer integration
+experience. Third-party applications can onboard into a sandbox, receive
+scoped test credentials, call a versioned REST API, inspect usage, manage keys,
+and subscribe to signed webhooks. Rides, drivers, couriers, and progress are
+simulated locally; this project has no live inDrive backend connection. Demo
+products use NGN and `Africa/Lagos`.
 
 ## The product
 
@@ -41,7 +35,7 @@ simulation moves on its own.
 
 This is the part that makes the product different from a fixed-price one.
 
-| | A fixed-price platform | RideOps |
+| | A fixed-price platform | inDrive experience |
 | --- | --- | --- |
 | Quote | A price range looked up | **One recommended minimum fare** |
 | Booking | A price, settled | **An offer**, which drivers may counter |
@@ -104,38 +98,48 @@ the pace it was given.
 
 ### The API
 
-The surface is a normal REST API under `/api/ride-ops/v1`, with the
+The surface is a normal REST API under `/api/indrive/v1`, with the
 conventions inDrive publishes: opaque resource identifiers, a body
 `idempotency_key` UUID on every mutation, an `etag` on resources with
 `If-Match` for conditional updates, `412` on a stale version, cursor
 pagination under the resource name, and a `meta` error envelope.
 
 ```
-GET    /api/ride-ops/v1/products
-POST   /api/ride-ops/v1/ride-estimates
-POST   /api/ride-ops/v1/rides
-GET    /api/ride-ops/v1/rides
-GET    /api/ride-ops/v1/rides/{ride_id}
-PATCH  /api/ride-ops/v1/rides/{ride_id}          accept an offer, re-offer, cancel
-GET    /api/ride-ops/v1/rides/{ride_id}/offers
-GET    /api/ride-ops/v1/rides/{ride_id}/location
-POST   /api/ride-ops/v1/rides/{ride_id}/location
-GET    /api/ride-ops/v1/rides/{ride_id}/driver
-POST   /api/ride-ops/v1/rides/{ride_id}/status
-GET    /api/ride-ops/v1/events
-GET    /api/ride-ops/v1/events/{event_id}
-GET    /api/ride-ops/v1/simulation            the simulation's pace
-PATCH  /api/ride-ops/v1/simulation            change it
-GET    /api/ride-ops/v1/webhooks ...             event delivery to a subscriber
+GET    /api/indrive/v1/products
+POST   /api/indrive/v1/ride-estimates
+POST   /api/indrive/v1/rides
+GET    /api/indrive/v1/rides
+GET    /api/indrive/v1/rides/{ride_id}
+PATCH  /api/indrive/v1/rides/{ride_id}          accept an offer, re-offer, cancel
+GET    /api/indrive/v1/rides/{ride_id}/offers
+GET    /api/indrive/v1/rides/{ride_id}/location
+POST   /api/indrive/v1/rides/{ride_id}/location
+GET    /api/indrive/v1/rides/{ride_id}/driver
+POST   /api/indrive/v1/rides/{ride_id}/status
+GET    /api/indrive/v1/events
+GET    /api/indrive/v1/events/{event_id}
+GET    /api/indrive/v1/simulation            the simulation's pace
+PATCH  /api/indrive/v1/simulation            change it
+GET    /api/indrive/v1/webhooks ...             event delivery to a subscriber
+GET    /api/indrive/v1/keys                  list app keys (metadata only)
+POST   /api/indrive/v1/keys                  create a scoped key
+DELETE /api/indrive/v1/keys/{key_id}         revoke a key
+GET    /api/indrive/v1/usage                 app-scoped usage summary
 ```
+
+The self-service developer entry point is `/developers`. It provisions a
+sandbox application and a one-time test key, and provides app-scoped key
+management and usage endpoints. Start at [`docs/developer-onboarding.md`](docs/developer-onboarding.md)
+for the integration walkthrough and the explicit boundary between this
+simulation and an authorized downstream platform.
 
 Full detail is in [`docs/api-contract.md`](docs/api-contract.md). The product
 itself is described in [`docs/product-contract.md`](docs/product-contract.md).
 
 ### The API description
 
-The API describes itself. `src/rideops/openapi.json` is an OpenAPI 3.1
-document covering all 29 public operations, and the running service serves it
+The API describes itself. `src/indrive/openapi.json` is an OpenAPI 3.1
+document covering all 35 versioned API operations, and the running service serves it
 at **`GET /openapi.json`**.
 
 The document is checked into the package rather than generated at run time, and
@@ -160,29 +164,47 @@ python scripts\build_openapi.py
 
 Requires Python 3.11 or later, PostgreSQL 15+, and Redis.
 
+`TRUSTED_PROXY` defaults to false. Enable it only when the app is reachable
+through exactly one trusted reverse proxy that overwrites or sanitizes
+`X-Forwarded-*` headers; direct callers must not be able to reach the app.
+
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 
-$env:DATABASE_URL = "postgresql+psycopg://localhost:5432/ride_ops"
+# Generate fresh keys for this local environment; save the printed values for the worker shell too:
+$guestKey = python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+$webhookKey = python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+$env:GUEST_TOKEN_ENCRYPTION_KEY = $guestKey
+$env:WEBHOOK_SECRET_ENCRYPTION_KEY = $webhookKey
+Write-Host "GUEST_TOKEN_ENCRYPTION_KEY=$guestKey"
+Write-Host "WEBHOOK_SECRET_ENCRYPTION_KEY=$webhookKey"
+
+$env:DATABASE_URL = "postgresql+psycopg://localhost:5432/indrive"
 $env:REDIS_URL = "redis://localhost:6379/0"
 $env:APP_ENVIRONMENT = "test"
 $env:CREDENTIAL_PEPPER = "a-stable-pepper-for-this-deployment"
-$env:GUEST_TOKEN_ENCRYPTION_KEY = "base64urlsafe-32-byte-key-here-------"
-$env:WEBHOOK_SECRET_ENCRYPTION_KEY = "base64urlsafe-32-byte-key-here-------"
 $env:METRICS_TOKEN = "a-metrics-token"
 
-python -m flask --app rideops:create_app db-upgrade
-python -m flask --app rideops:create_app create-demo
-python -m flask --app rideops:create_app run --debug
+python -m flask --app indrive:create_app db-upgrade
+python -m flask --app indrive:create_app create-demo
+python -m flask --app indrive:create_app run --debug --port 5055
 ```
 
-Then open `http://localhost:5055/console` and start the worker in a second
-shell — it is what puts the offer on the table:
+Then open `http://localhost:5055/console` and start the worker in a second shell — it is what puts the offer on the table. The second shell must load the same environment variables (run the same `$env:` lines above first, or use a `.env` file):
 
 ```powershell
-python -m flask --app rideops:create_app worker
+$env:DATABASE_URL = "postgresql+psycopg://localhost:5432/indrive"
+$env:REDIS_URL = "redis://localhost:6379/0"
+$env:APP_ENVIRONMENT = "test"
+$env:CREDENTIAL_PEPPER = "a-stable-pepper-for-this-deployment"
+# Paste the two generated values printed by the first shell.
+$env:GUEST_TOKEN_ENCRYPTION_KEY = "<paste the guest key printed above>"
+$env:WEBHOOK_SECRET_ENCRYPTION_KEY = "<paste the webhook key printed above>"
+$env:METRICS_TOKEN = "a-metrics-token"
+
+python -m flask --app indrive:create_app worker
 ```
 
 | Command | Purpose |
@@ -202,7 +224,7 @@ before a session is issued.
 ## Layout
 
 ```
-src/rideops/
+src/indrive/
   api.py            HTTP surface: routes, validation, idempotency, pagination
   app.py            application factory, health, metrics, operator commands
   console.py        the console's short-lived credential
@@ -228,7 +250,7 @@ src/rideops/
 
 ## Design system
 
-`src/rideops/static/console.css` holds every token: the palette, the type
+`src/indrive/static/console.css` holds every token: the palette, the type
 scale, the spacing scale, the radii, the buttons, the form fields, the status
 chips, and the cards. The console and the driver tool both use it, so a change
 to the brand is a change to that one file.

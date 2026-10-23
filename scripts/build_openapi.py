@@ -11,9 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # The document lives inside the package so that it ships with the code and
 # can be served by the application from wherever it is installed.
-OUT = ROOT / "src" / "rideops" / "openapi.json"
+OUT = ROOT / "src" / "indrive" / "openapi.json"
 
-API = "/api/ride-ops/v1"
+API = "/api/indrive/v1"
 
 
 def op(operation_id, summary, tags, responses, **kwargs):
@@ -151,6 +151,28 @@ LIMIT = {
 
 
 SCHEMAS = {
+    "ApiKey": {
+        "type": "object",
+        "required": ["id", "name", "environment", "status", "scopes", "created_at"],
+        "properties": {
+            "id": {"type": "string"}, "name": {"type": "string"},
+            "environment": {"type": "string", "enum": ["test", "live"]},
+            "status": {"type": "string", "enum": ["active", "revoked"]},
+            "scopes": {"type": "array", "items": {"type": "string"}},
+            "created_at": {"type": "string", "format": "date-time"},
+            "expires_at": {"type": ["string", "null"], "format": "date-time"},
+        },
+    },
+    "NewApiKey": {
+        "type": "object",
+        "required": ["id", "name", "environment", "api_key", "scopes", "key_warning"],
+        "properties": {
+            "id": {"type": "string"}, "name": {"type": "string"},
+            "environment": {"type": "string"}, "api_key": {"type": "string", "writeOnly": True},
+            "scopes": {"type": "array", "items": {"type": "string"}},
+            "key_warning": {"type": "string"},
+        },
+    },
     "Meta": {
         "type": "object",
         "description": (
@@ -683,7 +705,7 @@ def error_reasons():
     import os
     import re
 
-    source_root = ROOT / "src" / "rideops"
+    source_root = ROOT / "src" / "indrive"
     reasons = set()
     for directory, _, filenames in os.walk(source_root):
         if "__pycache__" in directory:
@@ -709,7 +731,7 @@ def route_error_reasons():
     import sys
 
     sys.path.insert(0, str(ROOT / "src"))
-    from rideops import create_app
+    from indrive import create_app
 
     app = create_app(
         {
@@ -748,6 +770,47 @@ def route_error_reasons():
 
 def build():
     paths = {
+        "/keys": {
+            "get": op(
+                "listApiKeys", "List this application's API keys.", ["developers"],
+                {**ok({"type": "object", "properties": {"keys": {"type": "array", "items": {"$ref": "#/components/schemas/ApiKey"}}}}), **error()},
+                description="Secret values are never returned by this operation. Use keys:read.",
+            ),
+            "post": op(
+                "createApiKey", "Create a scoped API key.", ["developers"],
+                {**created({"type": "object", "properties": {"data": {"$ref": "#/components/schemas/NewApiKey"}}}), **error()},
+                requestBody=json_body({"type": "object", "required": ["name"], "properties": {
+                    "name": {"type": "string", "maxLength": 120},
+                    "scopes": {"type": "array", "items": {"type": "string"}, "description": "Must be a subset of the calling key's scopes."},
+                    "idempotency_key": {"type": "string", "format": "uuid", "description": "May be supplied here or as the Idempotency-Key header."},
+                }}),
+                description="The new secret is returned once. Requires keys:write.",
+            ),
+        },
+        "/keys/{key_id}": {
+            "delete": op(
+                "revokeApiKey", "Revoke an API key belonging to this application.", ["developers"],
+                {**ok({"type": "object", "properties": {"data": {"type": "object", "properties": {"id": {"type": "string"}, "status": {"type": "string"}}}}}), **error()},
+                parameters=[
+                    {"name": "key_id", "in": "path", "required": True, "schema": {"type": "string"}},
+                    {"name": "Idempotency-Key", "in": "header", "required": True, "schema": {"type": "string"}, "description": "UUID used to safely retry this mutation."},
+                ],
+                description="Requires keys:write. A revoked key cannot be restored.",
+            ),
+        },
+        "/usage": {
+            "get": op(
+                "getApplicationUsage", "Read this application's recent API usage.", ["developers"],
+                {**ok({"type": "object", "properties": {"data": {"type": "object", "properties": {
+                    "application_id": {"type": "string"}, "environment": {"type": "string"},
+                    "period_days": {"type": "integer"}, "requests": {"type": "integer"},
+                    "errors": {"type": "integer"}, "rate_limit_per_minute": {"type": "integer"},
+                    "endpoints": {"type": "array", "items": {"type": "object"}},
+                }}}}), **error()},
+                parameters=[{"name": "days", "in": "query", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 30}, "description": "Usage window; defaults to 7 days."}],
+                description="Requires usage:read. Counts are recorded per app and environment.",
+            ),
+        },
         "/products": {
             "get": op(
                 "listProducts",
@@ -1330,9 +1393,9 @@ def build():
     return {
         "openapi": "3.1.0",
         "info": {
-            "title": "RideOps API",
+            "title": "inDrive Developer API",
             "version": "1.0.0",
-            "summary": "Ride operations with a peer-to-peer fare.",
+            "summary": "inDrive mobility services with peer-to-peer fare negotiation.",
             "description": (
                 "Creates and tracks rides whose fare is negotiated: the platform "
                 "publishes a recommended minimum, the requester proposes what to "
@@ -1344,13 +1407,13 @@ def build():
             "license": {"name": "Proprietary"},
         },
         "servers": [
-            {"url": "https://api.example.com/api/ride-ops/v1", "description": "A deployment."},
-            {"url": "http://localhost:5055/api/ride-ops/v1", "description": "A local deployment."},
+            {"url": "https://api.example.com/api/indrive/v1", "description": "A deployment."},
+            {"url": "http://localhost:5055/api/indrive/v1", "description": "A local deployment."},
         ],
         "tags": [
             {"name": "rides", "description": "Rides, their estimates, and their offers."},
             {"name": "guests", "description": "The guest half of a flexible-date booking."},
-            {"name": "deliveries", "description": "Parcel movements. Deferred in the first release."},
+            {"name": "deliveries", "description": "Parcel movements: quotes, courier negotiation, and the courier's journey."},
             {"name": "events", "description": "The immutable event feed."},
             {"name": "webhooks", "description": "Event delivery to a subscriber."},
             {"name": "simulation", "description": "The simulation's pace."},

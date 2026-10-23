@@ -29,7 +29,7 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_FILE = ROOT / "rideops-api-specification.pdf"
+OUTPUT_FILE = ROOT / "indrive-api-specification.pdf"
 SOURCES = (
     ("API contract", ROOT / "docs" / "api-contract.md"),
     ("Ride and delivery state machines", ROOT / "docs" / "ride-state-machine.md"),
@@ -44,7 +44,7 @@ FONT_PATHS = {
     "display": Path("C:/Windows/Fonts/ARIALN.TTF"),
     "display_bold": Path("C:/Windows/Fonts/ARIALNB.TTF"),
 }
-BRAND_LOGO = ROOT / "src" / "rideops" / "static" / "brand" / "indrive-logo-dark.svg"
+BRAND_LOGO = ROOT / "src" / "indrive" / "static" / "brand" / "indrive-logo-dark.svg"
 GREEN, DARK_GREEN, LIME, BEIGE, CHARCOAL, SOFT_CHARCOAL = (
     colors.HexColor(value)
     for value in ("#56BC37", "#3F8E38", "#B4ED00", "#FFFEF4", "#2F3C45", "#5B6B76")
@@ -68,13 +68,13 @@ def register_fonts() -> None:
     for kind, filename in FONT_PATHS.items():
         if not filename.is_file():
             raise RuntimeError(f"Missing required font: {filename}")
-        pdfmetrics.registerFont(TTFont(f"RideOps-{kind}", str(filename)))
+        pdfmetrics.registerFont(TTFont(f"inDrive-{kind}", str(filename)))
     pdfmetrics.registerFontFamily(
-        "RideOps",
-        normal="RideOps-regular",
-        bold="RideOps-bold",
-        italic="RideOps-italic",
-        boldItalic="RideOps-bold_italic",
+        "inDrive",
+        normal="inDrive-regular",
+        bold="inDrive-bold",
+        italic="inDrive-italic",
+        boldItalic="inDrive-bold_italic",
     )
 
 
@@ -97,22 +97,22 @@ def markup(value: str) -> str:
     value = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", value)
     value = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", value)
     for token, code in code_tokens.items():
-        value = value.replace(token, f'<font name="RideOps-bold" color="#3F8E38">{code}</font>')
+        value = value.replace(token, f'<font name="inDrive-bold" color="#3F8E38">{code}</font>')
     value = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<link href="\2" color="#3F8E38">\1</link>', value)
     return re.sub(r"\[([^\]]+)\]\((?!https?://)[^)]+\)", r"\1", value)
 
 
 def styles():
     result = getSampleStyleSheet()
-    result.add(ParagraphStyle("Body", fontName="RideOps-regular", fontSize=9.2, leading=14, textColor=CHARCOAL, spaceAfter=7))
-    result.add(ParagraphStyle("H1", fontName="RideOps-display_bold", fontSize=22, leading=28, textColor=CHARCOAL, spaceBefore=18, spaceAfter=10, keepWithNext=True))
-    result.add(ParagraphStyle("H2", fontName="RideOps-bold", fontSize=14, leading=19, textColor=CHARCOAL, spaceBefore=15, spaceAfter=6, keepWithNext=True))
-    result.add(ParagraphStyle("H3", fontName="RideOps-bold", fontSize=10.5, leading=15, textColor=DARK_GREEN, spaceBefore=10, spaceAfter=4, keepWithNext=True))
-    result.add(ParagraphStyle("Table", fontName="RideOps-regular", fontSize=7.2, leading=9.3, textColor=CHARCOAL))
-    result.add(ParagraphStyle("TableHead", fontName="RideOps-bold", fontSize=7.2, leading=9.3, textColor=colors.white))
-    result.add(ParagraphStyle("Quote", fontName="RideOps-italic", fontSize=9, leading=14, textColor=SOFT_CHARCOAL, leftIndent=12, rightIndent=12, borderColor=GREEN, borderWidth=2, borderPadding=9, backColor=PALE_GREEN, spaceAfter=10))
+    result.add(ParagraphStyle("Body", fontName="inDrive-regular", fontSize=9.2, leading=14, textColor=CHARCOAL, spaceAfter=7))
+    result.add(ParagraphStyle("H1", fontName="inDrive-display_bold", fontSize=22, leading=28, textColor=CHARCOAL, spaceBefore=18, spaceAfter=10, keepWithNext=True))
+    result.add(ParagraphStyle("H2", fontName="inDrive-bold", fontSize=14, leading=19, textColor=CHARCOAL, spaceBefore=15, spaceAfter=6, keepWithNext=True))
+    result.add(ParagraphStyle("H3", fontName="inDrive-bold", fontSize=10.5, leading=15, textColor=DARK_GREEN, spaceBefore=10, spaceAfter=4, keepWithNext=True))
+    result.add(ParagraphStyle("Table", fontName="inDrive-regular", fontSize=7.2, leading=9.3, textColor=CHARCOAL))
+    result.add(ParagraphStyle("TableHead", fontName="inDrive-bold", fontSize=7.2, leading=9.3, textColor=colors.white))
+    result.add(ParagraphStyle("Quote", fontName="inDrive-italic", fontSize=9, leading=14, textColor=SOFT_CHARCOAL, leftIndent=12, rightIndent=12, borderColor=GREEN, borderWidth=2, borderPadding=9, backColor=PALE_GREEN, spaceAfter=10))
     result.add(ParagraphStyle("SpecCode", fontName="Courier", fontSize=7.2, leading=9.2, leftIndent=8, rightIndent=8, borderColor=RULE, borderWidth=.5, borderPadding=8, backColor=PAPER, spaceAfter=10))
-    result.add(ParagraphStyle("Eyebrow", fontName="RideOps-bold", fontSize=8, leading=10, textColor=DARK_GREEN))
+    result.add(ParagraphStyle("Eyebrow", fontName="inDrive-bold", fontSize=8, leading=10, textColor=DARK_GREEN))
     return result
 
 
@@ -243,10 +243,10 @@ def footer(canvas, document) -> None:
     canvas.line(48, height - 39, width - 48, height - 39)
     canvas.setStrokeColor(RULE)
     canvas.line(48, 32, width - 48, 32)
-    canvas.setFont("RideOps-regular", 7.2)
+    canvas.setFont("inDrive-regular", 7.2)
     canvas.setFillColor(SOFT_CHARCOAL)
-    canvas.drawString(48, 19, "RIDEOPS  /  PRODUCT SPECIFICATION  /  STANDALONE SIMULATION")
-    canvas.setFont("RideOps-bold", 8)
+    canvas.drawString(48, 19, "INDRIVE  /  PRODUCT SPECIFICATION  /  SANDBOX SIMULATION")
+    canvas.setFont("inDrive-bold", 8)
     canvas.setFillColor(DARK_GREEN)
     canvas.drawRightString(width - 48, 19, str(document.page))
     canvas.restoreState()
@@ -261,9 +261,9 @@ def build_pdf() -> None:
     document = BaseDocTemplate(
         str(OUTPUT_FILE),
         pagesize=A4,
-        title="RideOps | inDrive-inspired Product Specification",
-        author="RideOps",
-        subject="Standalone ride operations product simulation; no live inDrive systems connected",
+        title="inDrive | Developer API Sandbox Specification",
+        author="inDrive",
+        subject="inDrive developer API sandbox simulation; no live inDrive systems connected",
         leftMargin=margin,
         rightMargin=margin,
         topMargin=46,
@@ -273,16 +273,16 @@ def build_pdf() -> None:
         PageTemplate(id="cover", frames=[frame], onPage=cover),
         PageTemplate(id="body", frames=[frame], onPage=footer),
     ))
-    cover_style = ParagraphStyle("CoverTitle", fontName="RideOps-display_bold", fontSize=38, leading=43, alignment=TA_LEFT, textColor=CHARCOAL)
-    cover_copy = ParagraphStyle("CoverCopy", fontName="RideOps-regular", fontSize=12, leading=18, alignment=TA_LEFT, textColor=SOFT_CHARCOAL)
-    badge = ParagraphStyle("Badge", fontName="RideOps-bold", fontSize=8, leading=11, alignment=TA_LEFT, textColor=DARK_GREEN, backColor=PALE_GREEN, borderPadding=7)
+    cover_style = ParagraphStyle("CoverTitle", fontName="inDrive-display_bold", fontSize=38, leading=43, alignment=TA_LEFT, textColor=CHARCOAL)
+    cover_copy = ParagraphStyle("CoverCopy", fontName="inDrive-regular", fontSize=12, leading=18, alignment=TA_LEFT, textColor=SOFT_CHARCOAL)
+    badge = ParagraphStyle("Badge", fontName="inDrive-bold", fontSize=8, leading=11, alignment=TA_LEFT, textColor=DARK_GREEN, backColor=PALE_GREEN, borderPadding=7)
     cover_eyebrow = ParagraphStyle("CoverEyebrow", parent=style_set["Eyebrow"], fontSize=10, leading=13, textColor=DARK_GREEN)
     cover_note = ParagraphStyle("CoverNote", parent=cover_copy, fontSize=9, leading=14)
     story = [
         Spacer(1, 112),
-        Paragraph("RIDE OPERATIONS", cover_eyebrow),
+        Paragraph("INDRIVE DEVELOPER API", cover_eyebrow),
         Spacer(1, 10),
-        Paragraph("RideOps<br/>API specification", cover_style),
+        Paragraph("inDrive<br/>Developer API sandbox", cover_style),
         Spacer(1, 18),
         Paragraph("Peer-to-peer fare negotiation, ride lifecycle, events, and persistence architecture.", cover_copy),
         Spacer(1, 24),
@@ -304,7 +304,7 @@ def build_pdf() -> None:
             Spacer(1, 28),
             Paragraph("PRODUCT SPECIFICATION", style_set["Eyebrow"]),
             Paragraph(title, style_set["H1"]),
-            Paragraph("RideOps - a standalone product concept using local simulation.", style_set["Body"]),
+            Paragraph("inDrive developer experience - a portfolio sandbox using local simulation.", style_set["Body"]),
             Spacer(1, 10),
         ))
         story.extend(render_markdown(source.read_text(encoding="utf-8"), width - margin * 2, style_set))

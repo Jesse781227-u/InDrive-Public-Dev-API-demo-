@@ -15,8 +15,8 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from rideops import create_app
-from rideops.db import (
+from indrive import create_app
+from indrive.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -24,11 +24,11 @@ from rideops.db import (
     CredentialScope,
     Product,
 )
-from rideops.auth import credential_digest
+from indrive.auth import credential_digest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "src" / "rideops" / "openapi.json"
-API_PREFIX = "/api/ride-ops/v1"
+SPEC_PATH = ROOT / "src" / "indrive" / "openapi.json"
+API_PREFIX = "/api/indrive/v1"
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 
 
@@ -164,7 +164,7 @@ class OpenApiDocumentTests(unittest.TestCase):
         """Every error code anywhere in the application source."""
         pattern = re.compile(r'ApiError\(\s*\d+\s*,\s*"([a-z0-9_]+)"')
         codes = set()
-        for path in (ROOT / "src" / "rideops").rglob("*.py"):
+        for path in (ROOT / "src" / "indrive").rglob("*.py"):
             codes.update(pattern.findall(path.read_text(encoding="utf-8")))
         return codes
 

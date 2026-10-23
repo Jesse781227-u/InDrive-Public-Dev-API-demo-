@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-def local_date(days_ahead: int = 0, zone_name: str = "Europe/Berlin") -> str:
+def local_date(days_ahead: int = 0, zone_name: str = "Africa/Lagos") -> str:
     """A date in the booking's own time zone.
 
     The booking window is expressed in the product's local time zone, so a
@@ -24,10 +24,10 @@ def local_date(days_ahead: int = 0, zone_name: str = "Europe/Berlin") -> str:
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from rideops import create_app
-from rideops.auth import credential_digest
-from rideops.config import ConfigurationError, validate_configuration
-from rideops.db import (
+from indrive import create_app
+from indrive.auth import credential_digest
+from indrive.config import ConfigurationError, validate_configuration
+from indrive.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -49,16 +49,16 @@ from rideops.db import (
     WebhookDeliveryAttempt,
     WebhookSecretVersion,
 )
-from rideops.providers.base import (
+from indrive.providers.base import (
     BookingReceipt,
     NotificationReceipt,
 )
-from rideops.providers.registry import ProviderBundle
-from rideops.worker import process_one
-from rideops.webhooks import retry_delay_seconds, validate_endpoint_url
+from indrive.providers.registry import ProviderBundle
+from indrive.worker import process_one
+from indrive.webhooks import retry_delay_seconds, validate_endpoint_url
 
 
-def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Europe/Berlin") -> str:
+def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Africa/Lagos") -> str:
     """Render a local wall-clock time with the offset that zone uses on that day."""
     zone = ZoneInfo(zone_name)
     day = date.today() + timedelta(days=days_ahead)
@@ -235,13 +235,13 @@ class WebhookTestsBase(unittest.TestCase):
                     environment="test",
                     service_type="ride",
                     display_name="Integration ride",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "booking_modes": ["on_demand", "scheduled", "flexible_date"],
                         "stops_supported": True,
                         "fare_table": {
-                            "recommended_minor": 500,
+                            "recommended_minor": 50000,
                             "source": "test_fixture",
                             "version": "2026-10-01",
                         },
@@ -280,7 +280,7 @@ class WebhookTestsBase(unittest.TestCase):
         }
         body.update(extra)
         return self.client.post(
-            "/api/ride-ops/v1/ride-estimates",
+            "/api/indrive/v1/ride-estimates",
             json=body,
             headers=self.headers(key=f"estimate-{secrets.token_urlsafe(8)}"),
         )
@@ -289,7 +289,7 @@ class WebhookTestsBase(unittest.TestCase):
         quote = self.ride_estimate()
         self.assertEqual(quote.status_code, 201, quote.json)
         response = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -302,7 +302,7 @@ class WebhookTestsBase(unittest.TestCase):
 
     def register_webhook(self, url, event_types=("ride.*",), key=None):
         return self.client.post(
-            "/api/ride-ops/v1/webhooks",
+            "/api/indrive/v1/webhooks",
             json={"url": url, "event_types": list(event_types)},
             headers=self.headers(key=key or f"wh-{secrets.token_urlsafe(8)}"),
         )
@@ -351,7 +351,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
 
     def _fake_request(self, url, *, method="GET", headers=None, body=None, **kwargs):
         self.sent.append({"url": url, "headers": headers or {}, "body": body or b""})
-        from rideops.http import HttpResponse
+        from indrive.http import HttpResponse
 
         return HttpResponse(status=200, body=b'{"ok":true}')
 
@@ -361,7 +361,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
         secret = response.json["signing_secret"]
         self.assertTrue(secret)
 
-        listed = self.client.get("/api/ride-ops/v1/webhooks", headers=self.headers(key="list"))
+        listed = self.client.get("/api/indrive/v1/webhooks", headers=self.headers(key="list"))
         self.assertEqual(listed.status_code, 200)
         self.assertNotIn("signing_secret", listed.json["webhooks"][0])
 
@@ -376,7 +376,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
             self.assertEqual(deliveries[0].resource_id, ride["id"])
 
     def test_delivery_signs_the_exact_stored_bytes(self):
-        import rideops.webhook_service as webhook_service
+        import indrive.webhook_service as webhook_service
 
         self.register_webhook("https://example.invalid/hook", event_types=("ride.*",))
         self.create_ride()
@@ -405,17 +405,17 @@ class WebhookDeliveryTests(WebhookTestsBase):
                         WebhookSecretVersion.endpoint_id == delivery.endpoint_id
                     )
                 )
-                from rideops.crypto import decrypt_webhook_secret
+                from indrive.crypto import decrypt_webhook_secret
 
                 secret = decrypt_webhook_secret(version.secret_ciphertext)
-            timestamp = request["headers"]["X-RideOps-Signature-Timestamp"]
+            timestamp = request["headers"]["X-inDrive-Signature-Timestamp"]
             expected = hmac.new(
                 secret.encode(), timestamp.encode() + b"." + request["body"], hashlib.sha256
             ).hexdigest()
-            self.assertEqual(request["headers"]["X-RideOps-Signature"], f"v1={expected}")
+            self.assertEqual(request["headers"]["X-inDrive-Signature"], f"v1={expected}")
 
     def test_failed_delivery_is_retried_and_can_be_dead_lettered(self):
-        import rideops.webhook_service as webhook_service
+        import indrive.webhook_service as webhook_service
 
         self.app.config["WEBHOOK_MAX_ATTEMPTS"] = 2
         self.app.config["WEBHOOK_RETRY_BASE_SECONDS"] = 0
@@ -423,7 +423,7 @@ class WebhookDeliveryTests(WebhookTestsBase):
         self.create_ride()
 
         def failing_request(url, *, method="GET", headers=None, body=None, **kwargs):
-            from rideops.http import HttpResponse
+            from indrive.http import HttpResponse
 
             return HttpResponse(status=500, body=b"boom")
 
@@ -449,14 +449,14 @@ class WebhookDeliveryTests(WebhookTestsBase):
             self.assertTrue(all(attempt.outcome == "http_error" for attempt in attempts))
 
     def test_dead_lettered_delivery_can_be_replayed(self):
-        import rideops.webhook_service as webhook_service
+        import indrive.webhook_service as webhook_service
 
         self.app.config["WEBHOOK_MAX_ATTEMPTS"] = 1
         self.register_webhook("https://example.invalid/hook", event_types=("ride.*",))
         self.create_ride()
 
         def failing_request(url, *, method="GET", headers=None, body=None, **kwargs):
-            from rideops.http import HttpResponse
+            from indrive.http import HttpResponse
 
             return HttpResponse(status=500, body=b"boom")
 
@@ -474,9 +474,9 @@ class WebhookDeliveryTests(WebhookTestsBase):
             self.assertEqual(delivery.status, "dead_lettered")
             delivery_id = delivery.public_id
 
-        webhook_id = self.client.get("/api/ride-ops/v1/webhooks", headers=self.headers(key="list")).json["webhooks"][0]["id"]
+        webhook_id = self.client.get("/api/indrive/v1/webhooks", headers=self.headers(key="list")).json["webhooks"][0]["id"]
         replay = self.client.post(
-            f"/api/ride-ops/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
+            f"/api/indrive/v1/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
             json={},
             headers=self.headers(key="replay"),
         )
@@ -487,9 +487,9 @@ class WebhookDeliveryTests(WebhookTestsBase):
     def test_deliveries_are_listed_for_inspection(self):
         self.register_webhook("https://example.invalid/hook", event_types=("ride.*",))
         self.create_ride()
-        webhook_id = self.client.get("/api/ride-ops/v1/webhooks", headers=self.headers(key="list")).json["webhooks"][0]["id"]
+        webhook_id = self.client.get("/api/indrive/v1/webhooks", headers=self.headers(key="list")).json["webhooks"][0]["id"]
         response = self.client.get(
-            f"/api/ride-ops/v1/webhooks/{webhook_id}/deliveries",
+            f"/api/indrive/v1/webhooks/{webhook_id}/deliveries",
             headers=self.headers(key="deliveries"),
         )
         self.assertEqual(response.status_code, 200, response.json)
@@ -562,7 +562,7 @@ class SimulationDispatchTests(WebhookTestsBase):
         ride = self.create_ride()
         self._run_one()
         response = self.client.get(
-            f"/api/ride-ops/v1/rides/{ride['id']}/offers",
+            f"/api/indrive/v1/rides/{ride['id']}/offers",
             headers=self.headers(key="offers"),
         )
         self.assertEqual(response.status_code, 200, response.json)
@@ -581,7 +581,7 @@ class SimulationDispatchTests(WebhookTestsBase):
             offer_public_id = offer.public_id
             offered = offer.offered_fare_minor
         response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
+            f"/api/indrive/v1/rides/{ride['id']}",
             json={"accepted_offer_id": offer_public_id},
             headers=self.headers(key="accept"),
         )
@@ -598,13 +598,13 @@ class SimulationDispatchTests(WebhookTestsBase):
         ride = self.create_ride()
         self._run_one()
         response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
-            json={"offered_fare": 800},
+            f"/api/indrive/v1/rides/{ride['id']}",
+            json={"offered_fare": 80000},
             headers=self.headers(key="reoffer"),
         )
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["status"], "OFFERED")
-        self.assertEqual(response.json["fare"]["offered"], 800)
+        self.assertEqual(response.json["fare"]["offered"], 80000)
 
     def test_the_fare_cannot_change_once_a_driver_is_assigned(self):
         ride = self.create_ride()
@@ -614,13 +614,13 @@ class SimulationDispatchTests(WebhookTestsBase):
             offer = session.scalar(select(RideOffer))
             offer_public_id = offer.public_id
         self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
+            f"/api/indrive/v1/rides/{ride['id']}",
             json={"accepted_offer_id": offer_public_id},
             headers=self.headers(key="accept"),
         )
         response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
-            json={"offered_fare": 900},
+            f"/api/indrive/v1/rides/{ride['id']}",
+            json={"offered_fare": 90000},
             headers=self.headers(key="late-reoffer"),
         )
         self.assertEqual(response.status_code, 409)
@@ -687,7 +687,7 @@ class SimulationDispatchTests(WebhookTestsBase):
             timezone="Europe/Berlin",
         )
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -727,6 +727,8 @@ class LiveEnvironmentTests(WebhookTestsBase):
             "RETENTION_EVENT_SNAPSHOTS_DAYS": 365,
             "SIMULATION_DISPATCH_DELAY_SECONDS": 6,
             "SIMULATION_DRIVER_RESPONSE_COUNT": 3,
+            "CONSOLE_ACCESS_TOKEN": "console-token",
+            "RATE_LIMIT_PER_MINUTE": 120,
         }
         settings.update(overrides)
         return settings
@@ -779,7 +781,7 @@ class DeferredSurfaceTests(WebhookTestsBase):
 
     def test_delivery_surface_can_be_taken_out_of_service(self):
         response = self.client.post(
-            "/api/ride-ops/v1/delivery-quotes",
+            "/api/indrive/v1/delivery-quotes",
             json={
                 "product_id": "prd_delivery_missing",
                 "pickup": {"latitude": 52.52, "longitude": 13.405},
@@ -795,7 +797,7 @@ class DeferredSurfaceTests(WebhookTestsBase):
         self.assertEqual(response.json["meta"]["reason"], "delivery_surface_deferred")
 
     def test_delivery_products_are_hidden_when_the_surface_is_deferred(self):
-        response = self.client.get("/api/ride-ops/v1/products", headers=self.headers(key="products"))
+        response = self.client.get("/api/indrive/v1/products", headers=self.headers(key="products"))
         self.assertEqual(response.status_code, 200, response.json)
         self.assertTrue(all(item["service_type"] == "ride" for item in response.json["products"]))
 
@@ -807,10 +809,10 @@ class RetentionTests(WebhookTestsBase):
 
     def test_expired_guest_capabilities_are_purged_with_an_audit_record(self):
         engine = self.app.extensions["database_engine"]
-        quote = self.ride_estimate("flexible_date", booked_local_date=local_date(), timezone="Europe/Berlin")
+        quote = self.ride_estimate("flexible_date", booked_local_date=local_date(), timezone="Africa/Lagos")
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -822,7 +824,7 @@ class RetentionTests(WebhookTestsBase):
         with Session(engine) as session, session.begin():
             action = session.scalar(select(GuestAction))
             action.expires_at = datetime.now(timezone.utc) - timedelta(days=5)
-        from rideops.retention import run_retention
+        from indrive.retention import run_retention
 
         with Session(engine) as session, session.begin():
             results = run_retention(session, self.app.config, environment="test")
@@ -854,7 +856,7 @@ class RetentionTests(WebhookTestsBase):
                 created_at=datetime.now(timezone.utc) - timedelta(days=400),
             )
             session.add(event)
-        from rideops.retention import run_retention
+        from indrive.retention import run_retention
 
         with Session(engine) as session, session.begin():
             run_retention(session, self.app.config, environment="test")
@@ -907,7 +909,7 @@ class RideNoteTests(WebhookTestsBase):
         quote = self.ride_estimate()
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business", "reference": "cost-centre-4711"},
@@ -930,7 +932,7 @@ class RideNoteTests(WebhookTestsBase):
     def test_notes_are_optional(self):
         quote = self.ride_estimate()
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -947,13 +949,13 @@ class RideNoteTests(WebhookTestsBase):
         inside = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(80),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(inside.status_code, 201, inside.json)
         outside = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(120),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(outside.status_code, 422)
         self.assertEqual(outside.json["meta"]["reason"], "schedule_out_of_policy")
@@ -969,7 +971,7 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertLessEqual(capped, 3600)
 
     def test_canonical_event_bytes_are_stable(self):
-        from rideops.events import canonical_bytes, event_envelope
+        from indrive.events import canonical_bytes, event_envelope
 
         envelope = event_envelope(
             public_id="evt_1",
@@ -996,20 +998,20 @@ class InDriveFareModelTests(WebhookTestsBase):
     def test_a_quote_publishes_a_recommended_minimum_fare(self):
         quote = self.ride_estimate()
         self.assertEqual(quote.status_code, 201, quote.json)
-        self.assertEqual(quote.json["fare"]["recommended"], 500)
+        self.assertEqual(quote.json["fare"]["recommended"], 50000)
         self.assertNotIn("minimum", quote.json["fare"])
         self.assertNotIn("maximum", quote.json["fare"])
 
     def test_the_ride_offers_a_fare_and_defaults_to_the_recommendation(self):
         ride = self.create_ride()
-        self.assertEqual(ride["fare"]["recommended"], 500)
-        self.assertEqual(ride["fare"]["offered"], 500)
+        self.assertEqual(ride["fare"]["recommended"], 50000)
+        self.assertEqual(ride["fare"]["offered"], 50000)
         self.assertIsNone(ride["fare"]["agreed"])
 
     def test_an_offer_below_the_recommendation_is_refused(self):
         quote = self.ride_estimate()
         response = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1024,17 +1026,17 @@ class InDriveFareModelTests(WebhookTestsBase):
     def test_a_higher_offer_is_accepted(self):
         quote = self.ride_estimate()
         response = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
                 "passenger": {"name": "Guest", "phone": "+15550102030"},
-                "offered_fare": 900,
+                "offered_fare": 90000,
             },
             headers=self.headers(key="high-offer"),
         )
         self.assertEqual(response.status_code, 202, response.json)
-        self.assertEqual(response.json["fare"]["offered"], 900)
+        self.assertEqual(response.json["fare"]["offered"], 90000)
 
 
 class HouseStyleTests(WebhookTestsBase):
@@ -1044,7 +1046,7 @@ class HouseStyleTests(WebhookTestsBase):
         self.app = self.build_app()
 
     def test_errors_use_the_meta_envelope(self):
-        response = self.client.get("/api/ride-ops/v1/rides/ride_missing", headers=self.headers(key="missing"))
+        response = self.client.get("/api/indrive/v1/rides/ride_missing", headers=self.headers(key="missing"))
         self.assertEqual(response.status_code, 404)
         meta = response.json["meta"]
         self.assertEqual(meta["code"], 404)
@@ -1054,7 +1056,7 @@ class HouseStyleTests(WebhookTestsBase):
 
     def test_collections_are_named_and_carry_cursors(self):
         self.create_ride()
-        response = self.client.get("/api/ride-ops/v1/rides", headers=self.headers(key="rides"))
+        response = self.client.get("/api/indrive/v1/rides", headers=self.headers(key="rides"))
         self.assertEqual(response.status_code, 200, response.json)
         self.assertIn("rides", response.json)
         self.assertIn("cursors", response.json)
@@ -1063,7 +1065,7 @@ class HouseStyleTests(WebhookTestsBase):
 
     def test_a_resource_is_returned_at_the_top_level_with_an_etag(self):
         ride = self.create_ride()
-        response = self.client.get(f"/api/ride-ops/v1/rides/{ride['id']}", headers=self.headers(key="read"))
+        response = self.client.get(f"/api/indrive/v1/rides/{ride['id']}", headers=self.headers(key="read"))
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["id"], ride["id"])
         self.assertTrue(response.json["etag"])
@@ -1071,7 +1073,7 @@ class HouseStyleTests(WebhookTestsBase):
     def test_a_stale_etag_is_a_precondition_failure(self):
         ride = self.create_ride()
         response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
+            f"/api/indrive/v1/rides/{ride['id']}",
             json={"status": "cancelled"},
             headers={**self.headers(key="stale"), "If-Match": '"999"'},
         )
@@ -1081,7 +1083,7 @@ class HouseStyleTests(WebhookTestsBase):
     def test_a_matching_etag_is_applied(self):
         ride = self.create_ride()
         response = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride['id']}",
+            f"/api/indrive/v1/rides/{ride['id']}",
             json={"status": "cancelled"},
             headers={**self.headers(key="fresh"), "If-Match": '"1"'},
         )
@@ -1097,8 +1099,8 @@ class HouseStyleTests(WebhookTestsBase):
             "requester": {"name": "Business"},
             "passenger": {"name": "Guest", "phone": "+15550102030"},
         }
-        first = self.client.post("/api/ride-ops/v1/rides", json=body, headers=self.headers(key="body"))
-        second = self.client.post("/api/ride-ops/v1/rides", json=body, headers=self.headers(key="body"))
+        first = self.client.post("/api/indrive/v1/rides", json=body, headers=self.headers(key="body"))
+        second = self.client.post("/api/indrive/v1/rides", json=body, headers=self.headers(key="body"))
         self.assertEqual(first.status_code, 202, first.json)
         self.assertEqual(second.status_code, 202, second.json)
         self.assertEqual(first.json["id"], second.json["id"])
@@ -1106,7 +1108,7 @@ class HouseStyleTests(WebhookTestsBase):
     def test_a_malformed_idempotency_key_is_refused(self):
         quote = self.ride_estimate()
         response = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "idempotency_key": "not-a-uuid",
                 "estimate_id": quote.json["id"],
@@ -1130,7 +1132,7 @@ class ConsoleTests(WebhookTestsBase):
         response = self.client.get("/console")
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn("RideOps console", body)
+        self.assertIn("inDrive console", body)
         self.assertNotIn("sk_test_", body)
         self.assertNotIn("sk_live_", body)
 
@@ -1144,14 +1146,14 @@ class ConsoleTests(WebhookTestsBase):
     def test_the_console_credential_can_use_the_ride_api(self):
         token = self.client.get("/console/session").json["data"]["token"]
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-        listed = self.client.get("/api/ride-ops/v1/rides", headers=headers)
+        listed = self.client.get("/api/indrive/v1/rides", headers=headers)
         self.assertEqual(listed.status_code, 200, listed.json)
         self.assertIn("rides", listed.json)
 
     def test_the_console_credential_cannot_reach_the_webhook_api(self):
         token = self.client.get("/console/session").json["data"]["token"]
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-        response = self.client.get("/api/ride-ops/v1/webhooks", headers=headers)
+        response = self.client.get("/api/indrive/v1/webhooks", headers=headers)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json["meta"]["reason"], "insufficient_scope")
 
@@ -1185,7 +1187,7 @@ class SimulationSettingsTests(WebhookTestsBase):
         self.app.config["SIMULATION_DISPATCH_DELAY_SECONDS"] = 0
 
     def test_the_settings_default_to_the_configuration(self):
-        response = self.client.get("/api/ride-ops/v1/simulation", headers=self.headers(key="sim"))
+        response = self.client.get("/api/indrive/v1/simulation", headers=self.headers(key="sim"))
         self.assertEqual(response.status_code, 200, response.json)
         settings = response.json["simulation"]
         self.assertEqual(settings["driver_response_count"], 3)
@@ -1193,19 +1195,19 @@ class SimulationSettingsTests(WebhookTestsBase):
 
     def test_the_settings_can_be_changed_and_are_persisted(self):
         response = self.client.patch(
-            "/api/ride-ops/v1/simulation",
+            "/api/indrive/v1/simulation",
             json={"idempotency_key": str(uuid.uuid4()), "driver_response_count": 1, "dispatch_delay_seconds": 0},
             headers=self.headers(key="sim-write"),
         )
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["simulation"]["driver_response_count"], 1)
         self.assertEqual(response.json["simulation"]["dispatch_delay_seconds"], 0)
-        again = self.client.get("/api/ride-ops/v1/simulation", headers=self.headers(key="sim-read"))
+        again = self.client.get("/api/indrive/v1/simulation", headers=self.headers(key="sim-read"))
         self.assertEqual(again.json["simulation"]["driver_response_count"], 1)
 
     def test_out_of_range_settings_are_refused(self):
         response = self.client.patch(
-            "/api/ride-ops/v1/simulation",
+            "/api/indrive/v1/simulation",
             json={"idempotency_key": str(uuid.uuid4()), "driver_response_count": 0},
             headers=self.headers(key="sim-bad"),
         )
@@ -1213,12 +1215,12 @@ class SimulationSettingsTests(WebhookTestsBase):
         self.assertEqual(response.json["meta"]["reason"], "invalid_field")
 
     def test_the_setting_bounds_are_enforced(self):
-        from rideops.dispatch import SETTING_BOUNDS
+        from indrive.dispatch import SETTING_BOUNDS
 
         for key, (low, high) in SETTING_BOUNDS.items():
             self.assertLessEqual(low, high)
             response = self.client.patch(
-                "/api/ride-ops/v1/simulation",
+                "/api/indrive/v1/simulation",
                 json={"idempotency_key": str(uuid.uuid4()), key: high + 1},
                 headers=self.headers(key="sim-high"),
             )
@@ -1227,7 +1229,7 @@ class SimulationSettingsTests(WebhookTestsBase):
     def test_a_dispatch_can_be_simulated_as_never_confirming(self):
         quote = self.ride_estimate()
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1248,7 +1250,7 @@ class SimulationSettingsTests(WebhookTestsBase):
     def test_the_dispatch_outcome_is_recorded(self):
         quote = self.ride_estimate()
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1276,11 +1278,11 @@ class GuestInvitationTests(WebhookTestsBase):
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(3),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1294,7 +1296,7 @@ class GuestInvitationTests(WebhookTestsBase):
     def test_a_flexible_ride_exposes_its_guest_invitation(self):
         ride = self._flexible_ride()
         response = self.client.get(
-            f"/api/ride-ops/v1/rides/{ride['id']}", headers=self.headers(key="read")
+            f"/api/indrive/v1/rides/{ride['id']}", headers=self.headers(key="read")
         )
         self.assertEqual(response.status_code, 200, response.json)
         self.assertTrue(response.json["guest_notification_id"])
@@ -1303,7 +1305,7 @@ class GuestInvitationTests(WebhookTestsBase):
     def test_an_ordinary_ride_has_no_guest_invitation(self):
         ride = self.create_ride()
         response = self.client.get(
-            f"/api/ride-ops/v1/rides/{ride['id']}", headers=self.headers(key="read")
+            f"/api/indrive/v1/rides/{ride['id']}", headers=self.headers(key="read")
         )
         self.assertIsNone(response.json["guest_notification_id"])
 
@@ -1311,7 +1313,7 @@ class GuestInvitationTests(WebhookTestsBase):
         ride = self._flexible_ride()
         notification_id = ride["guest_notification_id"]
         opened = self.client.post(
-            f"/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve",
+            f"/api/indrive/v1/test/guest-notifications/{notification_id}/retrieve",
             json={"idempotency_key": str(uuid.uuid4())},
             headers=self.headers(key="open"),
         )
@@ -1320,12 +1322,12 @@ class GuestInvitationTests(WebhookTestsBase):
         self.assertTrue(token)
 
         chosen = self.client.post(
-            "/api/ride-ops/v1/guest-bookings/select-time",
+            "/api/indrive/v1/guest-bookings/select-time",
             json={
                 "idempotency_key": str(uuid.uuid4()),
                 "local_date": local_date(3),
                 "local_time": "14:30:00",
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers={"Authorization": "GuestAction " + token, "Content-Type": "application/json"},
         )
@@ -1333,12 +1335,12 @@ class GuestInvitationTests(WebhookTestsBase):
         self.assertEqual(chosen.json["status"], "FLEXIBLE_TIME_SELECTED")
 
         again = self.client.post(
-            "/api/ride-ops/v1/guest-bookings/select-time",
+            "/api/indrive/v1/guest-bookings/select-time",
             json={
                 "idempotency_key": str(uuid.uuid4()),
                 "local_date": local_date(3),
                 "local_time": "15:30:00",
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers={"Authorization": "GuestAction " + token, "Content-Type": "application/json"},
         )
@@ -1364,8 +1366,8 @@ class DeliveryNegotiationTests(WebhookTestsBase):
                     environment="test",
                     service_type="delivery",
                     display_name="Parcel",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "package_constraints": {
                             "length": 800,
@@ -1374,7 +1376,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
                             "weight_grams": 20000,
                         },
                         "fare_table": {
-                            "recommended_minor": 600,
+                            "recommended_minor": 60000,
                             "source": "test_fixture",
                             "version": "2026-10-01",
                         },
@@ -1407,7 +1409,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
 
     def _quote(self, stops=None):
         return self.client.post(
-            "/api/ride-ops/v1/delivery-quotes",
+            "/api/indrive/v1/delivery-quotes",
             json={
                 "idempotency_key": str(uuid.uuid4()),
                 "product_id": self.delivery_product_id,
@@ -1438,7 +1440,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
         if offered_fare is not None:
             body["offered_fare"] = offered_fare
         created = self.client.post(
-            "/api/ride-ops/v1/deliveries", json=body, headers=self.headers(key="delivery")
+            "/api/indrive/v1/deliveries", json=body, headers=self.headers(key="delivery")
         )
         self.assertEqual(created.status_code, 202, created.json)
         return created.json
@@ -1462,7 +1464,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
             chosen = min(offers, key=lambda offer: offer.offered_fare_minor)
             chosen_id = chosen.public_id
         response = self.client.patch(
-            f"/api/ride-ops/v1/deliveries/{delivery['id']}",
+            f"/api/indrive/v1/deliveries/{delivery['id']}",
             json={
                 "idempotency_key": str(uuid.uuid4()),
                 "accepted_offer_id": chosen_id,
@@ -1475,7 +1477,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
     def test_a_quote_publishes_the_recommended_fare(self):
         quote = self._quote()
         self.assertEqual(quote.status_code, 201, quote.json)
-        self.assertEqual(quote.json["fare"]["recommended"], 600)
+        self.assertEqual(quote.json["fare"]["recommended"], 60000)
         self.assertEqual(len(quote.json["stops"]), 2)
 
     def test_a_courier_may_carry_three_addresses(self):
@@ -1503,7 +1505,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
 
     def test_an_offer_below_the_recommended_fare_is_refused(self):
         created = self.client.post(
-            "/api/ride-ops/v1/deliveries",
+            "/api/indrive/v1/deliveries",
             json={
                 "idempotency_key": str(uuid.uuid4()),
                 "quote_id": self._quote().json["id"],
@@ -1533,7 +1535,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
             chosen_fare = chosen.offered_fare_minor
 
         accepted = self.client.patch(
-            f"/api/ride-ops/v1/deliveries/{delivery['id']}",
+            f"/api/indrive/v1/deliveries/{delivery['id']}",
             json={
                 "idempotency_key": str(uuid.uuid4()),
                 "accepted_offer_id": chosen_id,
@@ -1555,13 +1557,13 @@ class DeliveryNegotiationTests(WebhookTestsBase):
             )
             offer_id = offer.public_id
         self.client.patch(
-            f"/api/ride-ops/v1/deliveries/{delivery['id']}",
+            f"/api/indrive/v1/deliveries/{delivery['id']}",
             json={"idempotency_key": str(uuid.uuid4()), "accepted_offer_id": offer_id},
             headers=self.headers(key="accept"),
         )
         response = self.client.patch(
-            f"/api/ride-ops/v1/deliveries/{delivery['id']}",
-            json={"idempotency_key": str(uuid.uuid4()), "offered_fare": 999},
+            f"/api/indrive/v1/deliveries/{delivery['id']}",
+            json={"idempotency_key": str(uuid.uuid4()), "offered_fare": 99900},
             headers=self.headers(key="reoffer"),
         )
         self.assertEqual(response.status_code, 409)
@@ -1583,7 +1585,7 @@ class DeliveryNegotiationTests(WebhookTestsBase):
         delivery = self._delivery()
         self._step()
         response = self.client.get(
-            f"/api/ride-ops/v1/deliveries/{delivery['id']}",
+            f"/api/indrive/v1/deliveries/{delivery['id']}",
             headers=self.headers(key="read"),
         )
         self.assertEqual(response.status_code, 200, response.json)

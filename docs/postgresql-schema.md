@@ -47,11 +47,11 @@ erDiagram
     APPLICATION_ENVIRONMENTS ||--o{ OUTBOX_JOBS : schedules
 ```
 
-The ORM retains legacy courier and assignment tables from an earlier design. They do not represent an active courier workflow.
+The ORM retains the courier and assignment tables used by the simulated courier workflow; an assignment is simulated rather than sourced from a real courier.
 
 ## 2.1 Reference relationship diagram
 
-The diagram below presents a broader target/reference schema. Its courier lifecycle and delivery location path are not implemented and are not part of the current ORM. Its webhook workflow **is** implemented and is described in §3.7 and §8.
+The diagram below presents a broader target/reference schema. Its delivery location path is not implemented and is not part of the current ORM. Its webhook workflow **is** implemented and is described in §3.7 and §8.
 
 ```mermaid
 erDiagram
@@ -302,7 +302,7 @@ Retention is applied by the durable worker through a privileged job, never by a 
 | --- | --- | --- | --- |
 | `guest_actions` | purge | 7 days | Expired guest action capabilities, including their encrypted tokens and keyed digests. |
 | `idempotency_records` | purge | 30 days | Expired idempotency records, which hold the stored copy of the original response. |
-| `request_observations` | purge | 30 days | Request observation rows: environment, source class, route, method, status, latency, and time. No request content or personal identifiers are stored. |
+| `request_observations` | purge | 30 days | Request observation rows: optional application ID, environment, source class, route, method, status, latency, and time. No request content or personal identifiers are stored. |
 | `ride_location_updates` | purge | 90 days | Device-reported location observations. This is the most sensitive operational data held. |
 | `event_snapshots` | redact | 365 days | The `data` snapshot and stored wire bytes of old events. The envelope — identifier, type, sequence, time — is kept for audit. |
 
@@ -326,7 +326,7 @@ Backup retention, replica and archive handling, regional data residency, key cus
 - The worker handles flexible-booking scheduling and expiry, the simulated dispatch, delivery negotiation and progression, webhook delivery, and retention. Delivery requests are dispatched by the local simulation and progress through the simulated courier workflow.
 - Device-reported location requires an enrolled device, OS/browser permission, HTTPS except localhost, an explicit device action, and an authorized ride assignment. Browser/OS geolocation may use GPS, Wi-Fi, or other sources; the server trusts the submitted values and does not verify device or sensor integrity. Device observation and server receipt times are persisted separately.
 - Request metrics retain a timestamped observation (environment, source class, route endpoint, method, status and latency) without request content or personal identifiers.
-- Credential rotation, production key management, and formal operator identity/authorization remain unresolved implementation work.
+- Live application provisioning and formal operator identity/authorization remain unresolved implementation work; sandbox app-key creation and rotation/revocation are available through the developer API.
 
 ## 8. Runtime migration and ORM boundary
 
@@ -338,9 +338,11 @@ Migration `b8f2c4d6a1e3` adds the fare provenance columns on quotes and resource
 
 Migration `d5a8c1e3f7b9` renames the `booking_*` columns on `rides` to `dispatch_*` and the `provider_call_outcomes` table to `dispatch_call_outcomes`, so that nothing in the schema implies an outside system owns the ride.
 
+Migration `a1c2e3f4b5d6` adds nullable application attribution to request observations so usage summaries can be scoped to the authenticated app without changing existing public observations.
+
 `products.capabilities.fare_table` is operator configuration with an integer minor-unit `recommended_minor` and a source of `local_fare_table` or `test_fixture`. Demo products use `test_fixture` fares. `products` reports `availability: available` and `availability_source: local_simulation`, because that is what is true.
 
-`ride_driver_status_updates` stores retry UUID, ride, assignment, credential, target state and server occurrence timestamp; uniqueness on `(device_credential_id, update_id)` makes status retries safe. `request_observations` stores environment, coarse source (`application`, `driver_device`, `public`, `unknown`), Flask route endpoint, method, status, latency in milliseconds and occurrence timestamp. Metrics derive from these PostgreSQL rows, current pending outbox rows, accepted device-reported location observations, ride transitions, provider call outcomes, ride booking reconciliation state, and webhook delivery status. Counts and averages filtered to the configured rolling window are gauges, not monotonic counters; request errors count HTTP status `400+`. Driver assignment transition counts describe persisted assignments, not dispatch outcomes. Redis remains limited to rate-limit counters.
+`ride_driver_status_updates` stores retry UUID, ride, assignment, credential, target state and server occurrence timestamp; uniqueness on `(device_credential_id, update_id)` makes status retries safe. `request_observations` stores nullable application ID, environment, coarse source (`application`, `driver_device`, `public`, `unknown`), Flask route endpoint, method, status, latency in milliseconds and occurrence timestamp. The application ID is recorded only for authenticated app/device calls and powers the app-scoped `/v1/usage` endpoint; older and public observations remain unattributed. Metrics derive from these PostgreSQL rows, current pending outbox rows, accepted device-reported location observations, ride transitions, provider call outcomes, ride booking reconciliation state, and webhook delivery status. Counts and averages filtered to the configured rolling window are gauges, not monotonic counters; request errors count HTTP status `400+`. Driver assignment transition counts describe persisted assignments, not dispatch outcomes. Redis remains limited to rate-limit counters and signup throttling.
 
 `dispatch_call_outcomes` records one row per simulated dispatch - adapter, operation, resource, environment, idempotency key, attempt, status, safe error code, and the order identifier when one is known. It is the evidence used to trace a ride's dispatch and to measure dispatch failures.
 

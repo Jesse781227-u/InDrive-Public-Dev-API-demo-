@@ -9,9 +9,9 @@ from sqlalchemy import select
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from rideops import create_app
-from rideops.auth import credential_digest
-from rideops.db import (
+from indrive import create_app
+from indrive.auth import credential_digest
+from indrive.db import (
     ApiCredential,
     Application,
     ApplicationEnvironment,
@@ -36,7 +36,7 @@ from rideops.db import (
     RideTransition,
     RequestObservation,
 )
-from rideops.worker import process_one
+from indrive.worker import process_one
 
 
 class InMemoryRedis:
@@ -51,7 +51,7 @@ class InMemoryRedis:
         return 60
 
 
-def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Europe/Berlin") -> str:
+def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Africa/Lagos") -> str:
     """Render a local wall-clock time with the offset that zone uses on that day.
 
     The offset is resolved from the time zone database rather than hardcoded,
@@ -139,12 +139,12 @@ class ApiTests(unittest.TestCase):
                     environment="test",
                     service_type="ride",
                     display_name="Synthetic ride",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "booking_modes": ["on_demand", "scheduled", "flexible_date"],
                         "booking_policy": {**common_policy, "dispatch_lead_minutes": 30},
-                        "fare_table": {"recommended_minor": 500, "source": "test_fixture"},
+                        "fare_table": {"recommended_minor": 50000, "source": "test_fixture"},
                     },
                 ),
                 Product(
@@ -152,12 +152,12 @@ class ApiTests(unittest.TestCase):
                     environment="test",
                     service_type="delivery",
                     display_name="Synthetic delivery",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "package_constraints": {"length": 500, "width": 500, "height": 500, "weight_grams": 5000},
                         "booking_policy": common_policy,
-                        "fare_table": {"recommended_minor": 600, "source": "test_fixture"},
+                        "fare_table": {"recommended_minor": 60000, "source": "test_fixture"},
                     },
                 ),
             ])
@@ -181,14 +181,14 @@ class ApiTests(unittest.TestCase):
             **extra,
         }
         return self.client.post(
-            "/api/ride-ops/v1/ride-estimates",
+            "/api/indrive/v1/ride-estimates",
             json=body,
             headers=self.headers(key=f"quote-{secrets.token_hex(4)}"),
         )
 
     def delivery_quote(self, stops=None):
         return self.client.post(
-            "/api/ride-ops/v1/delivery-quotes",
+            "/api/indrive/v1/delivery-quotes",
             json={
                 "product_id": self.delivery_product_id,
                 "stops": stops
@@ -258,7 +258,7 @@ class ApiTests(unittest.TestCase):
     def _create_searching_ride(self, key="device-ride"):
         quote = self.ride_estimate()
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
@@ -336,8 +336,8 @@ class ApiTests(unittest.TestCase):
                 environment=environment,
                 service_type="ride",
                 display_name="Synthetic isolated ride",
-                currency="EUR",
-                timezone_name="Europe/Berlin",
+                currency="NGN",
+                timezone_name="Africa/Lagos",
                 capabilities={},
             )
             session.add(product)
@@ -386,10 +386,10 @@ class ApiTests(unittest.TestCase):
             return ride.public_id
 
     def test_authentication_and_scope_enforcement(self):
-        response = self.client.get("/api/ride-ops/v1/products")
+        response = self.client.get("/api/indrive/v1/products")
         self.assertEqual(response.status_code, 401)
         limited = self.client.get(
-            "/api/ride-ops/v1/products",
+            "/api/indrive/v1/products",
             headers={"Authorization": "Bearer " + self.api_key.replace("testkeyid1234", "differentid1234")},
         )
         self.assertEqual(limited.status_code, 401)
@@ -398,29 +398,29 @@ class ApiTests(unittest.TestCase):
         with Session(engine) as session, session.begin():
             row = session.scalar(select(CredentialScope).where(CredentialScope.scope == "products:read"))
             session.delete(row)
-        denied = self.client.get("/api/ride-ops/v1/products", headers={"Authorization": f"Bearer {self.api_key}"})
+        denied = self.client.get("/api/indrive/v1/products", headers={"Authorization": f"Bearer {self.api_key}"})
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(denied.json["meta"]["reason"], "insufficient_scope")
 
     def test_rate_limit_and_signed_filter_bound_product_cursor(self):
         self.app.config["RATE_LIMIT_PER_MINUTE"] = 1
         auth_headers = {"Authorization": f"Bearer {self.api_key}"}
-        first = self.client.get("/api/ride-ops/v1/products?limit=1&service_type=ride", headers=auth_headers)
+        first = self.client.get("/api/indrive/v1/products?limit=1&service_type=ride", headers=auth_headers)
         self.assertEqual(first.status_code, 200)
-        limited = self.client.get("/api/ride-ops/v1/products?limit=1&service_type=ride", headers=auth_headers)
+        limited = self.client.get("/api/indrive/v1/products?limit=1&service_type=ride", headers=auth_headers)
         self.assertEqual(limited.status_code, 429)
         self.assertEqual(limited.headers["Retry-After"], "60")
 
         self.app.config["RATE_LIMIT_PER_MINUTE"] = 120
-        first = self.client.get("/api/ride-ops/v1/products?limit=1", headers=auth_headers)
+        first = self.client.get("/api/indrive/v1/products?limit=1", headers=auth_headers)
         self.assertEqual(first.status_code, 200)
         self.assertTrue(first.json["cursors"]["next"] is not None)
         cursor = first.json["cursors"]["next"]
-        next_page = self.client.get(f"/api/ride-ops/v1/products?limit=1&cursor={cursor}", headers=auth_headers)
+        next_page = self.client.get(f"/api/indrive/v1/products?limit=1&cursor={cursor}", headers=auth_headers)
         self.assertEqual(next_page.status_code, 200)
         self.assertEqual(len(next_page.json["products"]), 1)
         wrong_filter = self.client.get(
-            f"/api/ride-ops/v1/products?limit=1&service_type=ride&cursor={cursor}",
+            f"/api/indrive/v1/products?limit=1&service_type=ride&cursor={cursor}",
             headers=auth_headers,
         )
         self.assertEqual(wrong_filter.status_code, 400)
@@ -430,7 +430,7 @@ class ApiTests(unittest.TestCase):
         for index in range(3):
             quote = self.ride_estimate()
             created = self.client.post(
-                "/api/ride-ops/v1/rides",
+                "/api/indrive/v1/rides",
                 json={
                     "estimate_id": quote.json["id"],
                     "requester": {"name": f"Requester {index}"},
@@ -447,7 +447,7 @@ class ApiTests(unittest.TestCase):
             environment="live",
         )
         auth = {"Authorization": self.headers()["Authorization"]}
-        first_page = self.client.get("/api/ride-ops/v1/rides?limit=2", headers=auth)
+        first_page = self.client.get("/api/indrive/v1/rides?limit=2", headers=auth)
         self.assertEqual(first_page.status_code, 200, first_page.json)
         self.assertTrue(first_page.json["cursors"]["next"] is not None)
         self.assertEqual(len(first_page.json["rides"]), 2)
@@ -455,7 +455,7 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("id", first_page.json["rides"][0]["passenger"])
 
         cursor = first_page.json["cursors"]["next"]
-        second_page = self.client.get(f"/api/ride-ops/v1/rides?limit=2&cursor={cursor}", headers=auth)
+        second_page = self.client.get(f"/api/indrive/v1/rides?limit=2&cursor={cursor}", headers=auth)
         self.assertEqual(second_page.status_code, 200, second_page.json)
         self.assertIsNone(second_page.json["cursors"]["next"])
         listed_ids = [ride["id"] for ride in first_page.json["rides"] + second_page.json["rides"]]
@@ -465,38 +465,38 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn(live_ride, listed_ids)
 
         invalid_cursor = self.client.get(
-            f"/api/ride-ops/v1/rides?cursor={'A' if cursor[0] != 'A' else 'B'}{cursor[1:]}",
+            f"/api/indrive/v1/rides?cursor={'A' if cursor[0] != 'A' else 'B'}{cursor[1:]}",
             headers=auth,
         )
         self.assertEqual(invalid_cursor.status_code, 400)
         self.assertEqual(invalid_cursor.json["meta"]["reason"], "invalid_cursor")
         for foreign_id in (other_application_ride, live_ride):
-            hidden = self.client.get(f"/api/ride-ops/v1/rides/{foreign_id}", headers=auth)
+            hidden = self.client.get(f"/api/indrive/v1/rides/{foreign_id}", headers=auth)
             self.assertEqual(hidden.status_code, 404)
             self.assertEqual(hidden.json["meta"]["reason"], "resource_not_found")
-            hidden_driver = self.client.get(f"/api/ride-ops/v1/rides/{foreign_id}/driver", headers=auth)
+            hidden_driver = self.client.get(f"/api/indrive/v1/rides/{foreign_id}/driver", headers=auth)
             self.assertEqual(hidden_driver.status_code, 404)
-            hidden_location = self.client.get(f"/api/ride-ops/v1/rides/{foreign_id}/location", headers=auth)
+            hidden_location = self.client.get(f"/api/indrive/v1/rides/{foreign_id}/location", headers=auth)
             self.assertEqual(hidden_location.status_code, 404)
 
     def test_device_reported_location_ingestion_is_bound_and_retryable(self):
         ride_id = self._create_searching_ride("monitoring-ride")
         auth = {"Authorization": self.headers()["Authorization"]}
-        missing = self.client.get("/api/ride-ops/v1/rides/ride_missing/driver", headers=auth)
+        missing = self.client.get("/api/indrive/v1/rides/ride_missing/driver", headers=auth)
         self.assertEqual(missing.status_code, 404)
-        unassigned = self.client.get(f"/api/ride-ops/v1/rides/{ride_id}/driver", headers=auth)
+        unassigned = self.client.get(f"/api/indrive/v1/rides/{ride_id}/driver", headers=auth)
         self.assertEqual(unassigned.status_code, 409)
         self.assertEqual(unassigned.json["meta"]["reason"], "ride_driver_unassigned")
-        unavailable = self.client.get(f"/api/ride-ops/v1/rides/{ride_id}/location", headers=auth)
+        unavailable = self.client.get(f"/api/indrive/v1/rides/{ride_id}/location", headers=auth)
         self.assertEqual(unavailable.status_code, 409)
         self.assertEqual(unavailable.json["meta"]["reason"], "ride_driver_unassigned")
 
         payload = self._fixed_location_test_payload(accuracy_meters=500)
-        unauthenticated = self.client.post(f"/api/ride-ops/v1/rides/{ride_id}/location", json=payload)
+        unauthenticated = self.client.post(f"/api/indrive/v1/rides/{ride_id}/location", json=payload)
         self.assertEqual(unauthenticated.status_code, 401)
         self.assertEqual(unauthenticated.json["meta"]["reason"], "device_authentication_required")
         app_key_rejected = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/location",
+            f"/api/indrive/v1/rides/{ride_id}/location",
             json=payload,
             headers=auth,
         )
@@ -516,7 +516,7 @@ class ApiTests(unittest.TestCase):
             )
             self.assertEqual(transitions[-1].actor, "operator")
 
-        driver = self.client.get(f"/api/ride-ops/v1/rides/{ride_id}/driver", headers=auth)
+        driver = self.client.get(f"/api/indrive/v1/rides/{ride_id}/driver", headers=auth)
         self.assertEqual(driver.status_code, 200)
         self.assertEqual(driver.json["display_name"], "Test driver")
         self.assertEqual(driver.json["source"], "operator_provided")
@@ -524,12 +524,12 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("driver_id", str(driver.json))
         self.assertNotIn("device", str(driver.json).lower())
         self.assertNotIn("credential", str(driver.json).lower())
-        no_report = self.client.get(f"/api/ride-ops/v1/rides/{ride_id}/location", headers=auth)
+        no_report = self.client.get(f"/api/indrive/v1/rides/{ride_id}/location", headers=auth)
         self.assertEqual(no_report.status_code, 409)
         self.assertEqual(no_report.json["meta"]["reason"], "ride_location_unavailable")
 
         created = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/location",
+            f"/api/indrive/v1/rides/{ride_id}/location",
             json=payload,
             headers=device_headers,
         )
@@ -540,7 +540,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(created.json["observed_at"], payload["observed_at"].replace("+00:00", "Z"))
         self.app.config["DRIVER_LOCATION_MAX_AGE_SECONDS"] = 0
         replay = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/location",
+            f"/api/indrive/v1/rides/{ride_id}/location",
             json=payload,
             headers=device_headers,
         )
@@ -548,14 +548,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(replay.status_code, 200)
         self.assertEqual(replay.headers["Idempotent-Replayed"], "true")
         conflicting = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/location",
+            f"/api/indrive/v1/rides/{ride_id}/location",
             json={**payload, "latitude": 51.5},
             headers=device_headers,
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(conflicting.json["meta"]["reason"], "idempotency_conflict")
 
-        monitored = self.client.get(f"/api/ride-ops/v1/rides/{ride_id}/location", headers=auth)
+        monitored = self.client.get(f"/api/indrive/v1/rides/{ride_id}/location", headers=auth)
         self.assertEqual(monitored.status_code, 200, monitored.json)
         self.assertEqual(monitored.json["location"], created.json["location"])
         self.assertIn("observed_at", monitored.json)
@@ -567,20 +567,20 @@ class ApiTests(unittest.TestCase):
             "status": "DRIVER_ARRIVING",
         }
         status_response = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/status",
+            f"/api/indrive/v1/rides/{ride_id}/status",
             json=status_body,
             headers=device_headers,
         )
         self.assertEqual(status_response.status_code, 202, status_response.json)
         status_retry = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/status",
+            f"/api/indrive/v1/rides/{ride_id}/status",
             json=status_body,
             headers=device_headers,
         )
         self.assertEqual(status_retry.status_code, 200, status_retry.json)
         self.assertEqual(status_retry.headers["Idempotent-Replayed"], "true")
         invalid_skip = self.client.post(
-            f"/api/ride-ops/v1/rides/{ride_id}/status",
+            f"/api/indrive/v1/rides/{ride_id}/status",
             json={"update_id": str(uuid.uuid4()), "status": "COMPLETED"},
             headers=device_headers,
         )
@@ -593,23 +593,23 @@ class ApiTests(unittest.TestCase):
             self.assertNotIn(device_token.split(".")[1].encode(), credentials[0].secret_hash)
 
         foreign_ride = self._insert_isolated_ride()
-        hidden = self.client.get(f"/api/ride-ops/v1/rides/{foreign_ride}/location", headers=auth)
+        hidden = self.client.get(f"/api/indrive/v1/rides/{foreign_ride}/location", headers=auth)
         self.assertEqual(hidden.status_code, 404)
         live_ride = self._insert_isolated_ride(
             application_id=self.application_id,
             environment="live",
         )
-        hidden_live = self.client.get(f"/api/ride-ops/v1/rides/{live_ride}/location", headers=auth)
+        hidden_live = self.client.get(f"/api/indrive/v1/rides/{live_ride}/location", headers=auth)
         self.assertEqual(hidden_live.status_code, 404)
         wrong_ride = self.client.post(
-            f"/api/ride-ops/v1/rides/{foreign_ride}/location",
+            f"/api/indrive/v1/rides/{foreign_ride}/location",
             json=self._fixed_location_test_payload(),
             headers=device_headers,
         )
         self.assertEqual(wrong_ride.status_code, 403)
         self.assertEqual(wrong_ride.json["meta"]["reason"], "device_ride_mismatch")
         wrong_environment = self.client.post(
-            f"/api/ride-ops/v1/rides/{live_ride}/location",
+            f"/api/indrive/v1/rides/{live_ride}/location",
             json=self._fixed_location_test_payload(),
             headers=device_headers,
         )
@@ -620,7 +620,7 @@ class ApiTests(unittest.TestCase):
         ride_id = self._create_searching_ride("location-validation")
         token = self._enroll_device(ride_id)
         device_headers = {"Authorization": f"DriverDevice {token}"}
-        route = f"/api/ride-ops/v1/rides/{ride_id}/location"
+        route = f"/api/indrive/v1/rides/{ride_id}/location"
 
         invalid_payloads = (
             {"latitude": 91},
@@ -751,14 +751,14 @@ class ApiTests(unittest.TestCase):
             "dropoff": {"latitude": 52.51, "longitude": 13.39},
         }
         headers = self.headers(key="same-ride-quote")
-        created = self.client.post("/api/ride-ops/v1/ride-estimates", json=request_body, headers=headers)
-        replayed = self.client.post("/api/ride-ops/v1/ride-estimates", json=request_body, headers=headers)
+        created = self.client.post("/api/indrive/v1/ride-estimates", json=request_body, headers=headers)
+        replayed = self.client.post("/api/indrive/v1/ride-estimates", json=request_body, headers=headers)
         self.assertEqual(created.status_code, 201)
         self.assertEqual(created.json, replayed.json)
         self.assertEqual(replayed.headers["Idempotent-Replayed"], "true")
 
         invalid_delivery_product = {**request_body, "product_id": self.delivery_product_id}
-        invalid = self.client.post("/api/ride-ops/v1/ride-estimates", json=invalid_delivery_product, headers=self.headers(key="wrong-service"))
+        invalid = self.client.post("/api/indrive/v1/ride-estimates", json=invalid_delivery_product, headers=self.headers(key="wrong-service"))
         self.assertEqual(invalid.status_code, 404)
 
         delivery = self.delivery_quote()
@@ -782,12 +782,12 @@ class ApiTests(unittest.TestCase):
             "pickup": {"latitude": 52.52, "longitude": 13.405},
             "dropoff": {"latitude": 52.51, "longitude": 13.39},
         }
-        self.assertEqual(self.client.post("/api/ride-ops/v1/ride-estimates", json=first_body, headers=headers).status_code, 201)
+        self.assertEqual(self.client.post("/api/indrive/v1/ride-estimates", json=first_body, headers=headers).status_code, 201)
         changed_body = {
             **first_body,
             "dropoff": {"latitude": 52.50, "longitude": 13.38},
         }
-        conflict = self.client.post("/api/ride-ops/v1/ride-estimates", json=changed_body, headers=headers)
+        conflict = self.client.post("/api/indrive/v1/ride-estimates", json=changed_body, headers=headers)
         self.assertEqual(conflict.status_code, 409)
         self.assertEqual(conflict.json["meta"]["reason"], "idempotency_key_reused")
 
@@ -804,8 +804,8 @@ class ApiTests(unittest.TestCase):
             "passenger": {"name": "Guest passenger", "phone": "+15550102030", "locale": "en"},
         }
         headers = self.headers(key="create-this-ride")
-        created = self.client.post("/api/ride-ops/v1/rides", json=create_body, headers=headers)
-        replayed = self.client.post("/api/ride-ops/v1/rides", json=create_body, headers=headers)
+        created = self.client.post("/api/indrive/v1/rides", json=create_body, headers=headers)
+        replayed = self.client.post("/api/indrive/v1/rides", json=create_body, headers=headers)
         self.assertEqual(created.status_code, 202)
         self.assertEqual(created.json, replayed.json)
         self.assertEqual(created.json["status"], "REQUESTED")
@@ -814,7 +814,7 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("phone", created.json["passenger"])
 
         reused = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json=create_body,
             headers=self.headers(key="different-create-key"),
         )
@@ -830,7 +830,7 @@ class ApiTests(unittest.TestCase):
     def test_resources_are_not_visible_to_another_application(self):
         quote = self.ride_estimate()
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
@@ -869,7 +869,7 @@ class ApiTests(unittest.TestCase):
             )
         other_key = f"sk_test_otherkeyid1234.{other_secret}"
         response = self.client.get(
-            f"/api/ride-ops/v1/rides/{created.json['id']}",
+            f"/api/indrive/v1/rides/{created.json['id']}",
             headers={"Authorization": f"Bearer {other_key}"},
         )
         self.assertEqual(response.status_code, 404)
@@ -880,7 +880,7 @@ class ApiTests(unittest.TestCase):
             row = session.scalar(select(RideEstimate).where(RideEstimate.public_id == quote.json["id"]))
             row.expires_at = row.expires_at.replace(year=row.expires_at.year - 1)
         response = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
@@ -893,10 +893,10 @@ class ApiTests(unittest.TestCase):
 
     def test_scheduled_ride_binds_fixed_time_and_queues_dispatch(self):
         pickup_at = local_pickup_at(3, "14:00:00")
-        quote = self.ride_estimate("scheduled", pickup_at=pickup_at, timezone="Europe/Berlin")
+        quote = self.ride_estimate("scheduled", pickup_at=pickup_at, timezone="Africa/Lagos")
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
@@ -913,9 +913,9 @@ class ApiTests(unittest.TestCase):
 
     def test_fixed_time_reschedule_invalidates_old_dispatch_job(self):
         first_pickup = local_pickup_at(3, "14:00:00")
-        quote = self.ride_estimate("scheduled", pickup_at=first_pickup, timezone="Europe/Berlin")
+        quote = self.ride_estimate("scheduled", pickup_at=first_pickup, timezone="Africa/Lagos")
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
@@ -926,8 +926,8 @@ class ApiTests(unittest.TestCase):
         ride_id = created.json["id"]
         second_pickup = local_pickup_at(4, "15:00:00")
         rescheduled = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": second_pickup, "timezone": "Europe/Berlin"},
+            f"/api/indrive/v1/rides/{ride_id}",
+            json={"pickup_at": second_pickup, "timezone": "Africa/Lagos"},
             headers=self.headers(key="scheduled-reschedule"),
         )
         self.assertEqual(rescheduled.status_code, 200, rescheduled.json)
@@ -946,14 +946,14 @@ class ApiTests(unittest.TestCase):
             )
 
     def test_flexible_ride_reschedules_from_scheduled_and_dispatch_window_until_search(self):
-        booked_date = datetime.now(ZoneInfo("Europe/Berlin")).date() + timedelta(days=3)
+        booked_date = datetime.now(ZoneInfo("Africa/Lagos")).date() + timedelta(days=3)
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=booked_date.isoformat(),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -964,17 +964,17 @@ class ApiTests(unittest.TestCase):
         ride_id = created.json["id"]
         notification_id = created.json["guest_notification_id"]
         notice = self.client.post(
-            f"/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve",
+            f"/api/indrive/v1/test/guest-notifications/{notification_id}/retrieve",
             json={},
             headers=self.headers(key="flexible-reschedule-notice"),
         )
         token = notice.json["guest_action_token"]
         selected = self.client.post(
-            "/api/ride-ops/v1/guest-bookings/select-time",
+            "/api/indrive/v1/guest-bookings/select-time",
             json={
                 "local_date": booked_date.isoformat(),
                 "local_time": "14:30:00",
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers={
                 "Authorization": f"GuestAction {token}",
@@ -991,8 +991,8 @@ class ApiTests(unittest.TestCase):
 
         pickup_two = local_pickup_at(4, "15:00:00")
         scheduled_reschedule = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": pickup_two, "timezone": "Europe/Berlin"},
+            f"/api/indrive/v1/rides/{ride_id}",
+            json={"pickup_at": pickup_two, "timezone": "Africa/Lagos"},
             headers=self.headers(key="flexible-reschedule-scheduled"),
         )
         self.assertEqual(scheduled_reschedule.status_code, 200, scheduled_reschedule.json)
@@ -1004,8 +1004,8 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(ride.status, "DISPATCH_WINDOW_OPEN")
         pickup_three = local_pickup_at(5, "16:00:00")
         dispatch_reschedule = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": pickup_three, "timezone": "Europe/Berlin"},
+            f"/api/indrive/v1/rides/{ride_id}",
+            json={"pickup_at": pickup_three, "timezone": "Africa/Lagos"},
             headers=self.headers(key="flexible-reschedule-dispatch-open"),
         )
         self.assertEqual(dispatch_reschedule.status_code, 200, dispatch_reschedule.json)
@@ -1015,10 +1015,10 @@ class ApiTests(unittest.TestCase):
             ride = session.scalar(select(Ride).where(Ride.public_id == ride_id))
             ride.status = "SEARCHING"
         searching_reschedule = self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride_id}",
+            f"/api/indrive/v1/rides/{ride_id}",
             json={
                 "pickup_at": local_pickup_at(6, "17:00:00"),
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers=self.headers(key="flexible-reschedule-searching"),
         )
@@ -1026,15 +1026,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(searching_reschedule.json["meta"]["reason"], "ride_not_reschedulable")
 
     def test_flexible_guest_capability_is_retrieved_once_and_redeemed_once(self):
-        booked_date = datetime.now(ZoneInfo("Europe/Berlin")).date() + timedelta(days=3)
+        booked_date = datetime.now(ZoneInfo("Africa/Lagos")).date() + timedelta(days=3)
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=booked_date.isoformat(),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1046,14 +1046,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(created.json["status"], "FLEXIBLE_BOOKING_OPEN")
         notification_id = created.json["guest_notification_id"]
         retrieve = self.client.post(
-            f"/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve",
+            f"/api/indrive/v1/test/guest-notifications/{notification_id}/retrieve",
             json={},
             headers=self.headers(key="retrieve-notification"),
         )
         self.assertEqual(retrieve.status_code, 200, retrieve.json)
         token = retrieve.json["guest_action_token"]
         retrieve_replay = self.client.post(
-            f"/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve",
+            f"/api/indrive/v1/test/guest-notifications/{notification_id}/retrieve",
             json={},
             headers=self.headers(key="retrieve-notification"),
         )
@@ -1063,22 +1063,22 @@ class ApiTests(unittest.TestCase):
         selection = {
             "local_date": booked_date.isoformat(),
             "local_time": "14:30:00",
-            "timezone": "Europe/Berlin",
+            "timezone": "Africa/Lagos",
         }
         guest_headers = {
             "Authorization": f"GuestAction {token}",
             "Idempotency-Key": "guest-time-choice",
             "Content-Type": "application/json",
         }
-        selected = self.client.post("/api/ride-ops/v1/guest-bookings/select-time", json=selection, headers=guest_headers)
+        selected = self.client.post("/api/indrive/v1/guest-bookings/select-time", json=selection, headers=guest_headers)
         self.assertEqual(selected.status_code, 200, selected.json)
         self.assertEqual(selected.json["status"], "FLEXIBLE_TIME_SELECTED")
-        replayed = self.client.post("/api/ride-ops/v1/guest-bookings/select-time", json=selection, headers=guest_headers)
+        replayed = self.client.post("/api/indrive/v1/guest-bookings/select-time", json=selection, headers=guest_headers)
         self.assertEqual(replayed.json, selected.json)
         self.assertEqual(replayed.headers["Idempotent-Replayed"], "true")
 
         wrong_key = {**guest_headers, "Idempotency-Key": "second-redemption"}
-        rejected = self.client.post("/api/ride-ops/v1/guest-bookings/select-time", json=selection, headers=wrong_key)
+        rejected = self.client.post("/api/indrive/v1/guest-bookings/select-time", json=selection, headers=wrong_key)
         self.assertEqual(rejected.status_code, 401)
         engine = self.app.extensions["database_engine"]
         with Session(engine) as session, session.begin():
@@ -1109,7 +1109,7 @@ class ApiTests(unittest.TestCase):
         engine = self.app.extensions["database_engine"]
         quote = self.ride_estimate()
         ride_response = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
@@ -1142,14 +1142,14 @@ class ApiTests(unittest.TestCase):
         # The representation says the dispatch is simulated, and the driver
         # summary says it is a simulation too.
         read = self.client.get(
-            f"/api/ride-ops/v1/rides/{ride_id}", headers=self.headers(key="read")
+            f"/api/indrive/v1/rides/{ride_id}", headers=self.headers(key="read")
         )
         self.assertTrue(read.json["dispatch"]["simulated"])
         self.assertEqual(read.json["dispatch"]["mode"], "simulated")
         # A completed ride does not hand out a driver, and that refusal is
         # the same one a real ride would give.
         driver_read = self.client.get(
-            f"/api/ride-ops/v1/rides/{ride_id}/driver", headers=self.headers(key="driver")
+            f"/api/indrive/v1/rides/{ride_id}/driver", headers=self.headers(key="driver")
         )
         self.assertEqual(driver_read.status_code, 409)
         self.assertEqual(driver_read.json["meta"]["reason"], "ride_terminal")
@@ -1158,7 +1158,7 @@ class ApiTests(unittest.TestCase):
         engine = self.app.extensions["database_engine"]
         quote = self.delivery_quote()
         delivery_response = self.client.post(
-            "/api/ride-ops/v1/deliveries",
+            "/api/indrive/v1/deliveries",
             json={
                 "quote_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1187,7 +1187,7 @@ class ApiTests(unittest.TestCase):
                 1,
             )
         read = self.client.get(
-            f"/api/ride-ops/v1/deliveries/{delivery_id}",
+            f"/api/indrive/v1/deliveries/{delivery_id}",
             headers=self.headers(key="read"),
         )
         self.assertTrue(read.json["dispatch"]["simulated"])
@@ -1195,7 +1195,7 @@ class ApiTests(unittest.TestCase):
 
     def test_delivery_scenario_fixtures_are_not_accepted_by_runtime(self):
         response = self.client.post(
-            "/api/ride-ops/v1/delivery-quotes",
+            "/api/indrive/v1/delivery-quotes",
             json={
                 "product_id": self.delivery_product_id,
                 "stops": [{"latitude": 52.52, "longitude": 13.405}],
@@ -1212,7 +1212,7 @@ class ApiTests(unittest.TestCase):
     def test_delivery_creation_is_a_distinct_resource_and_can_be_cancelled_pre_handoff(self):
         quote = self.delivery_quote()
         created = self.client.post(
-            "/api/ride-ops/v1/deliveries",
+            "/api/indrive/v1/deliveries",
             json={
                 "quote_id": quote.json["id"],
                 "requester": {"name": "Business"},
@@ -1227,12 +1227,12 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("phone", created.json["sender"])
         delivery_id = created.json["id"]
         fetched = self.client.get(
-            f"/api/ride-ops/v1/deliveries/{delivery_id}",
+            f"/api/indrive/v1/deliveries/{delivery_id}",
             headers={"Authorization": f"Bearer {self.api_key}"},
         )
         self.assertEqual(fetched.status_code, 200)
         cancelled = self.client.patch(
-            f"/api/ride-ops/v1/deliveries/{delivery_id}",
+            f"/api/indrive/v1/deliveries/{delivery_id}",
             json={"status": "cancelled"},
             headers=self.headers(key="cancel-delivery"),
         )
@@ -1242,7 +1242,7 @@ class ApiTests(unittest.TestCase):
     def test_events_are_tenant_scoped_and_paginated(self):
         quote = self.ride_estimate()
         created = self.client.post(
-            "/api/ride-ops/v1/rides",
+            "/api/indrive/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester", "email": "private@example.invalid"},
@@ -1252,12 +1252,12 @@ class ApiTests(unittest.TestCase):
         )
         ride_id = created.json["id"]
         self.client.patch(
-            f"/api/ride-ops/v1/rides/{ride_id}",
+            f"/api/indrive/v1/rides/{ride_id}",
             json={"status": "cancelled"},
             headers=self.headers(key="event-cancel"),
         )
         first = self.client.get(
-            "/api/ride-ops/v1/events?resource_type=ride&limit=1",
+            "/api/indrive/v1/events?resource_type=ride&limit=1",
             headers={"Authorization": f"Bearer {self.api_key}"},
         )
         self.assertEqual(first.status_code, 200)
@@ -1265,7 +1265,7 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(first.json["cursors"]["next"] is not None)
         self.assertNotIn("passenger", first.json["events"][0])
         second = self.client.get(
-            f"/api/ride-ops/v1/events?resource_type=ride&limit=1&cursor={first.json["cursors"]["next"]}",
+            f"/api/indrive/v1/events?resource_type=ride&limit=1&cursor={first.json["cursors"]["next"]}",
             headers={"Authorization": f"Bearer {self.api_key}"},
         )
         self.assertEqual(second.status_code, 200)

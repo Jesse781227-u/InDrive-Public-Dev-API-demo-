@@ -1,0 +1,4428 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "inDrive Developer API",
+    "version": "1.0.0",
+    "summary": "inDrive mobility services with peer-to-peer fare negotiation.",
+    "description": "Creates and tracks rides whose fare is negotiated: the platform publishes a recommended minimum, the requester proposes what to pay, and drivers accept, counter, or decline.\n\nThe dispatch is produced by a local simulation. Every response that involves a driver, an offer, or a ride's progress is labelled as simulated, and the product never claims otherwise.",
+    "license": {
+      "name": "Proprietary"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.example.com/api/indrive/v1",
+      "description": "A deployment."
+    },
+    {
+      "url": "http://localhost:5055/api/indrive/v1",
+      "description": "A local deployment."
+    }
+  ],
+  "tags": [
+    {
+      "name": "rides",
+      "description": "Rides, their estimates, and their offers."
+    },
+    {
+      "name": "guests",
+      "description": "The guest half of a flexible-date booking."
+    },
+    {
+      "name": "deliveries",
+      "description": "Parcel movements: quotes, courier negotiation, and the courier's journey."
+    },
+    {
+      "name": "events",
+      "description": "The immutable event feed."
+    },
+    {
+      "name": "webhooks",
+      "description": "Event delivery to a subscriber."
+    },
+    {
+      "name": "simulation",
+      "description": "The simulation's pace."
+    },
+    {
+      "name": "products",
+      "description": "The ride types that can be booked."
+    }
+  ],
+  "paths": {
+    "/keys": {
+      "get": {
+        "operationId": "listApiKeys",
+        "summary": "List this application's API keys.",
+        "tags": [
+          "developers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ApiKey"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "description": "Secret values are never returned by this operation. Use keys:read.",
+        "x-error-reasons": []
+      },
+      "post": {
+        "operationId": "createApiKey",
+        "summary": "Create a scoped API key.",
+        "tags": [
+          "developers"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NewApiKey"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Must be a subset of the calling key's scopes."
+                  },
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "May be supplied here or as the Idempotency-Key header."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "The new secret is returned once. Requires keys:write.",
+        "x-error-reasons": [
+          "invalid_field",
+          "invalid_json",
+          "key_management_unavailable",
+          "key_secret_unavailable"
+        ]
+      }
+    },
+    "/keys/{key_id}": {
+      "delete": {
+        "operationId": "revokeApiKey",
+        "summary": "Revoke an API key belonging to this application.",
+        "tags": [
+          "developers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "UUID used to safely retry this mutation."
+          }
+        ],
+        "description": "Requires keys:write. A revoked key cannot be restored.",
+        "x-error-reasons": [
+          "invalid_field",
+          "key_not_found"
+        ]
+      }
+    },
+    "/usage": {
+      "get": {
+        "operationId": "getApplicationUsage",
+        "summary": "Read this application's recent API usage.",
+        "tags": [
+          "developers"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "application_id": {
+                          "type": "string"
+                        },
+                        "environment": {
+                          "type": "string"
+                        },
+                        "period_days": {
+                          "type": "integer"
+                        },
+                        "requests": {
+                          "type": "integer"
+                        },
+                        "errors": {
+                          "type": "integer"
+                        },
+                        "rate_limit_per_minute": {
+                          "type": "integer"
+                        },
+                        "endpoints": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30
+            },
+            "description": "Usage window; defaults to 7 days."
+          }
+        ],
+        "description": "Requires usage:read. Counts are recorded per app and environment.",
+        "x-error-reasons": [
+          "invalid_query"
+        ]
+      }
+    },
+    "/products": {
+      "get": {
+        "operationId": "listProducts",
+        "summary": "List the ride types that can be booked.",
+        "tags": [
+          "products"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "Product": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Product"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many items to return. The server caps this.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The page identifier of the last element of the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-error-reasons": [
+          "invalid_cursor",
+          "invalid_field"
+        ]
+      }
+    },
+    "/ride-estimates": {
+      "post": {
+        "operationId": "createRideEstimate",
+        "summary": "Price a route and publish the recommended minimum fare.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RideEstimate"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "product_id",
+                  "booking_mode",
+                  "pickup",
+                  "dropoff"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "product_id": {
+                    "type": "string"
+                  },
+                  "booking_mode": {
+                    "type": "string",
+                    "enum": [
+                      "on_demand",
+                      "scheduled",
+                      "flexible_date"
+                    ]
+                  },
+                  "pickup": {
+                    "$ref": "#/components/schemas/Point"
+                  },
+                  "dropoff": {
+                    "$ref": "#/components/schemas/Point"
+                  },
+                  "stops": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Point"
+                    },
+                    "maxItems": 5
+                  },
+                  "pickup_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "For a scheduled ride. Required then, and forbidden otherwise."
+                  },
+                  "booked_local_date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "For a flexible-date ride. Required then, and forbidden otherwise."
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "description": "IANA zone. Required for a scheduled or flexible-date ride."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "booking_mode_unavailable",
+          "invalid_field",
+          "invalid_json",
+          "resource_not_found",
+          "schedule_out_of_policy",
+          "stops_unavailable"
+        ]
+      }
+    },
+    "/rides": {
+      "get": {
+        "operationId": "listRides",
+        "summary": "List the rides this application owns, newest first.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "Ride": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Ride"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many items to return. The server caps this.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The page identifier of the last element of the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-error-reasons": [
+          "invalid_cursor",
+          "invalid_field"
+        ]
+      },
+      "post": {
+        "operationId": "createRide",
+        "summary": "Create a ride from an estimate and put the offer on the table.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ride"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "estimate_id",
+                  "requester",
+                  "passenger"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "estimate_id": {
+                    "type": "string"
+                  },
+                  "requester": {
+                    "$ref": "#/components/schemas/Requester"
+                  },
+                  "passenger": {
+                    "$ref": "#/components/schemas/Passenger"
+                  },
+                  "offered_fare": {
+                    "type": "integer",
+                    "description": "What the requester proposes, in minor units. Defaults to the recommended minimum, and may not be below it."
+                  },
+                  "driver_note": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "expense_note": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "idempotency_key_required",
+          "invalid_field",
+          "invalid_json",
+          "offered_fare_below_recommended"
+        ]
+      }
+    },
+    "/rides/{ride_id}": {
+      "parameters": [
+        {
+          "name": "ride_id",
+          "in": "path",
+          "required": true,
+          "description": "The ride's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRide",
+        "summary": "Read a ride.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ride"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "resource_not_found"
+        ]
+      },
+      "patch": {
+        "operationId": "updateRide",
+        "summary": "Change a ride: accept a counter-offer, make a new offer, reschedule, or cancel.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ride"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The etag of the ride. A stale version is refused with 412.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "accepted_offer_id": {
+                    "type": "string",
+                    "description": "Accept this driver's response."
+                  },
+                  "offered_fare": {
+                    "type": "integer",
+                    "description": "Make a new offer. Not below the recommended minimum."
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "cancelled"
+                    ],
+                    "description": "Cancel the ride."
+                  },
+                  "pickup_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Move the ride to a different time."
+                  },
+                  "booked_local_date": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Move a flexible-date ride to a different date."
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "description": "IANA zone."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "invalid_field",
+          "invalid_json",
+          "offered_fare_below_recommended",
+          "precondition_failed",
+          "resource_not_found",
+          "ride_not_cancellable",
+          "ride_not_reschedulable",
+          "ride_offer_below_recommended",
+          "ride_offer_currency_mismatch",
+          "ride_offer_not_acceptable",
+          "ride_offer_not_available",
+          "ride_offer_not_changeable"
+        ]
+      }
+    },
+    "/rides/{ride_id}/offers": {
+      "parameters": [
+        {
+          "name": "ride_id",
+          "in": "path",
+          "required": true,
+          "description": "The ride's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listRideOffers",
+        "summary": "List the drivers' responses to the requester's offer.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "RideOffer": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RideOffer"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "resource_not_found"
+        ]
+      }
+    },
+    "/rides/{ride_id}/driver": {
+      "parameters": [
+        {
+          "name": "ride_id",
+          "in": "path",
+          "required": true,
+          "description": "The ride's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRideDriver",
+        "summary": "Read a limited summary of the assigned driver.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriverSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "resource_not_found",
+          "ride_driver_unassigned",
+          "ride_driver_unavailable",
+          "ride_terminal"
+        ]
+      }
+    },
+    "/rides/{ride_id}/location": {
+      "parameters": [
+        {
+          "name": "ride_id",
+          "in": "path",
+          "required": true,
+          "description": "The ride's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRideLocation",
+        "summary": "Read the latest sufficiently fresh device-reported location.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationReading"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "resource_not_found",
+          "ride_driver_unassigned",
+          "ride_location_unavailable",
+          "ride_terminal"
+        ]
+      },
+      "post": {
+        "operationId": "reportRideLocation",
+        "summary": "Report one device-reported location reading for an assigned ride.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationReading"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "driverDevice": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "update_id",
+                  "latitude",
+                  "longitude",
+                  "accuracy_meters",
+                  "observed_at"
+                ],
+                "properties": {
+                  "update_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Generated by the device. A retry with the same id is safe."
+                  },
+                  "latitude": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90
+                  },
+                  "longitude": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "accuracy_meters": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "observed_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "When the device observed it, not when it sent it."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "device_ride_mismatch",
+          "environment_read_only",
+          "idempotency_conflict",
+          "invalid_device_credential",
+          "invalid_field",
+          "invalid_json",
+          "invalid_location",
+          "invalid_location_timestamp",
+          "out_of_order_location_update",
+          "ride_location_unavailable",
+          "ride_terminal",
+          "stale_location_update"
+        ]
+      }
+    },
+    "/rides/{ride_id}/status": {
+      "parameters": [
+        {
+          "name": "ride_id",
+          "in": "path",
+          "required": true,
+          "description": "The ride's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "reportRideStatus",
+        "summary": "Apply the next allowed lifecycle transition, as the assigned device.",
+        "tags": [
+          "rides"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ride"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "driverDevice": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "update_id",
+                  "status"
+                ],
+                "properties": {
+                  "update_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "DRIVER_ARRIVING",
+                      "DRIVER_ARRIVED",
+                      "TRIP_STARTED",
+                      "COMPLETED"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "device_ride_mismatch",
+          "environment_read_only",
+          "idempotency_conflict",
+          "invalid_device_credential",
+          "invalid_field",
+          "invalid_json",
+          "ride_transition_not_allowed"
+        ]
+      }
+    },
+    "/guest-bookings/select-time": {
+      "post": {
+        "operationId": "selectGuestTime",
+        "summary": "Redeem a guest capability and choose the pickup time.",
+        "tags": [
+          "guests"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ride"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "guestAction": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "local_date",
+                  "local_time",
+                  "timezone"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "local_date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "local_time": {
+                    "type": "string",
+                    "description": "An ISO local time."
+                  },
+                  "timezone": {
+                    "type": "string"
+                  },
+                  "utc_offset": {
+                    "type": "string",
+                    "description": "Required only when the local time is ambiguous.",
+                    "pattern": "^[+-]\\d{2}:\\d{2}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "ambiguous_local_time",
+          "booking_not_selectable",
+          "date_mismatch",
+          "invalid_field",
+          "invalid_guest_action",
+          "invalid_json",
+          "nonexistent_local_time",
+          "schedule_out_of_policy",
+          "timezone_mismatch"
+        ]
+      }
+    },
+    "/delivery-quotes": {
+      "post": {
+        "operationId": "createDeliveryQuote",
+        "summary": "Price a parcel movement.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryQuote"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "product_id",
+                  "pickup",
+                  "dropoff",
+                  "package"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "product_id": {
+                    "type": "string"
+                  },
+                  "pickup": {
+                    "$ref": "#/components/schemas/Point"
+                  },
+                  "dropoff": {
+                    "$ref": "#/components/schemas/Point"
+                  },
+                  "package": {
+                    "$ref": "#/components/schemas/Package"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "delivery_surface_deferred",
+          "invalid_field",
+          "invalid_json",
+          "package_out_of_policy",
+          "resource_not_found",
+          "too_many_stops"
+        ]
+      }
+    },
+    "/deliveries": {
+      "post": {
+        "operationId": "createDelivery",
+        "summary": "Create a delivery from a quote.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "quote_id",
+                  "requester",
+                  "sender",
+                  "recipient"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "quote_id": {
+                    "type": "string"
+                  },
+                  "requester": {
+                    "$ref": "#/components/schemas/Requester"
+                  },
+                  "sender": {
+                    "$ref": "#/components/schemas/Contact"
+                  },
+                  "recipient": {
+                    "$ref": "#/components/schemas/Contact"
+                  },
+                  "offered_fare": {
+                    "type": "integer"
+                  },
+                  "pickup_note": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "dropoff_note": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "delivery_surface_deferred",
+          "invalid_field",
+          "invalid_json",
+          "offered_fare_below_recommended"
+        ]
+      }
+    },
+    "/deliveries/{delivery_id}": {
+      "parameters": [
+        {
+          "name": "delivery_id",
+          "in": "path",
+          "required": true,
+          "description": "The delivery's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDelivery",
+        "summary": "Read a delivery.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "delivery_surface_deferred",
+          "resource_not_found"
+        ]
+      },
+      "patch": {
+        "operationId": "updateDelivery",
+        "summary": "Cancel a delivery.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "cancelled"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "delivery_not_cancellable",
+          "delivery_offer_below_recommended",
+          "delivery_offer_currency_mismatch",
+          "delivery_offer_not_acceptable",
+          "delivery_offer_not_available",
+          "delivery_offer_not_changeable",
+          "delivery_surface_deferred",
+          "invalid_field",
+          "invalid_json",
+          "offered_fare_below_recommended",
+          "resource_not_found",
+          "unsupported_delivery_change"
+        ]
+      }
+    },
+    "/deliveries/{delivery_id}/courier": {
+      "parameters": [
+        {
+          "name": "delivery_id",
+          "in": "path",
+          "required": true,
+          "description": "The delivery's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDeliveryCourier",
+        "summary": "Read a limited summary of the courier carrying a delivery.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCourier"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "delivery_courier_unassigned",
+          "delivery_courier_unavailable",
+          "delivery_surface_deferred",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/deliveries/{delivery_id}/offers": {
+      "parameters": [
+        {
+          "name": "delivery_id",
+          "in": "path",
+          "required": true,
+          "description": "The delivery's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listDeliveryOffers",
+        "summary": "List the couriers' responses to the sender's offer.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "DeliveryOffer": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeliveryOffer"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "delivery_surface_deferred",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/events": {
+      "get": {
+        "operationId": "listEvents",
+        "summary": "Read the event feed.",
+        "tags": [
+          "events"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "Event": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many items to return. The server caps this.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The page identifier of the last element of the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ride",
+                "delivery"
+              ]
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-error-reasons": [
+          "invalid_cursor",
+          "invalid_field"
+        ]
+      }
+    },
+    "/events/{event_id}": {
+      "parameters": [
+        {
+          "name": "event_id",
+          "in": "path",
+          "required": true,
+          "description": "The event's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getEvent",
+        "summary": "Read one immutable event.",
+        "tags": [
+          "events"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "resource_not_found"
+        ]
+      }
+    },
+    "/webhooks": {
+      "get": {
+        "operationId": "listWebhooks",
+        "summary": "List the event endpoints this application owns.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "WebhookEndpoint": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WebhookEndpoint"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many items to return. The server caps this.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "x-error-reasons": [
+          "invalid_field"
+        ]
+      },
+      "post": {
+        "operationId": "createWebhook",
+        "summary": "Register an event endpoint. The signing secret is returned once.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "url",
+                  "event_types"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "event_types": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "environment_read_only",
+          "invalid_field",
+          "invalid_json",
+          "request_in_progress",
+          "webhooks_unavailable"
+        ]
+      }
+    },
+    "/webhooks/{webhook_id}": {
+      "parameters": [
+        {
+          "name": "webhook_id",
+          "in": "path",
+          "required": true,
+          "description": "The webhook endpoint's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getWebhook",
+        "summary": "Read an event endpoint.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "resource_not_found"
+        ]
+      },
+      "patch": {
+        "operationId": "updateWebhook",
+        "summary": "Change an event endpoint's destination, subscriptions, or state.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 160
+                  },
+                  "event_types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "environment_read_only",
+          "invalid_field",
+          "invalid_json",
+          "resource_not_found"
+        ]
+      },
+      "delete": {
+        "operationId": "deleteWebhook",
+        "summary": "Disable an event endpoint. The event history is kept.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "environment_read_only",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/webhooks/{webhook_id}/rotate-secret": {
+      "parameters": [
+        {
+          "name": "webhook_id",
+          "in": "path",
+          "required": true,
+          "description": "The webhook endpoint's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "rotateWebhookSecret",
+        "summary": "Issue a new signing secret. The previous one stays valid for an overlap.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "environment_read_only",
+          "invalid_field",
+          "invalid_json",
+          "request_in_progress",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/webhooks/{webhook_id}/deliveries": {
+      "parameters": [
+        {
+          "name": "webhook_id",
+          "in": "path",
+          "required": true,
+          "description": "The webhook endpoint's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listWebhookDeliveries",
+        "summary": "Inspect the delivery attempts for an event endpoint.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "WebhookDelivery": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WebhookDelivery"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "How many items to return. The server caps this.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "in_progress",
+                "succeeded",
+                "dead_lettered",
+                "cancelled"
+              ]
+            }
+          }
+        ],
+        "x-error-reasons": [
+          "invalid_field",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/webhooks/{webhook_id}/deliveries/{delivery_id}/replay": {
+      "parameters": [
+        {
+          "name": "webhook_id",
+          "in": "path",
+          "required": true,
+          "description": "The webhook endpoint's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "delivery_id",
+          "in": "path",
+          "required": true,
+          "description": "The delivery's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "replayWebhookDelivery",
+        "summary": "Queue a delivery again. The event identifier and body are preserved.",
+        "tags": [
+          "webhooks"
+        ],
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDelivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "environment_read_only",
+          "invalid_field",
+          "invalid_json",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/simulation": {
+      "get": {
+        "operationId": "getSimulation",
+        "summary": "Read the simulation's pace.",
+        "tags": [
+          "simulation"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Simulation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": []
+      },
+      "patch": {
+        "operationId": "updateSimulation",
+        "summary": "Change the simulation's pace.",
+        "tags": [
+          "simulation"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Simulation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "dispatch_delay_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
+                  },
+                  "offer_window_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400
+                  },
+                  "progress_delay_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
+                  },
+                  "driver_response_count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "invalid_field",
+          "invalid_json"
+        ]
+      }
+    },
+    "/test/guest-notifications/{notification_id}/retrieve": {
+      "parameters": [
+        {
+          "name": "notification_id",
+          "in": "path",
+          "required": true,
+          "description": "The guest invitation's identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "retrieveGuestNotification",
+        "summary": "Open a guest invitation once and read its one-time capability.",
+        "tags": [
+          "guests"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestNotification"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-error-reasons": [
+          "invalid_field",
+          "invalid_json",
+          "notification_already_retrieved",
+          "resource_not_found"
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An application credential."
+      },
+      "driverDevice": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "A ride-bound device credential: `DriverDevice <credential>`."
+      },
+      "guestAction": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "A one-time guest capability: `GuestAction <capability>`."
+      }
+    },
+    "schemas": {
+      "ApiKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "environment",
+          "status",
+          "scopes",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "revoked"
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "NewApiKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "environment",
+          "api_key",
+          "scopes",
+          "key_warning"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key_warning": {
+            "type": "string"
+          }
+        }
+      },
+      "Meta": {
+        "type": "object",
+        "description": "The error envelope. `reason` is the stable machine-readable code; `debug_id` ties the failure to the server logs.",
+        "required": [
+          "code",
+          "reason",
+          "message",
+          "title",
+          "debug_id"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "description": "The HTTP status, repeated for convenience."
+          },
+          "reason": {
+            "type": "string",
+            "description": "The stable error code. Branch on this."
+          },
+          "message": {
+            "type": "string",
+            "description": "A message for a person."
+          },
+          "title": {
+            "type": "string",
+            "description": "A short title for the failure."
+          },
+          "debug_id": {
+            "type": "string",
+            "description": "The request identifier, for support."
+          },
+          "details": {
+            "type": "array",
+            "description": "Per-field detail, when the failure is about fields.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string"
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
+        }
+      },
+      "Cursors": {
+        "type": "object",
+        "description": "Cursor pagination links. `next` is null on the last page.",
+        "required": [
+          "prev",
+          "next"
+        ],
+        "properties": {
+          "prev": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Point": {
+        "type": "object",
+        "description": "A place on the map.",
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300
+          }
+        }
+      },
+      "Requester": {
+        "type": "object",
+        "description": "The business contact arranging the ride.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 254
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120
+          }
+        }
+      },
+      "Passenger": {
+        "type": "object",
+        "description": "The person riding. The phone number is never returned.",
+        "required": [
+          "name",
+          "phone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "phone": {
+            "type": "string",
+            "description": "E.164. Stored encrypted; never returned."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20
+          }
+        }
+      },
+      "Fare": {
+        "type": "object",
+        "description": "The fare. `recommended` is the platform's recommended minimum; `offered` is what the requester proposed; `agreed` is what was settled, and is null until it is.",
+        "required": [
+          "recommended",
+          "offered",
+          "currency",
+          "source"
+        ],
+        "properties": {
+          "recommended": {
+            "type": "integer",
+            "description": "The recommended minimum, in minor units."
+          },
+          "offered": {
+            "type": "integer",
+            "description": "What the requester proposed, in minor units."
+          },
+          "agreed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "What was agreed, in minor units."
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "source": {
+            "type": "string"
+          },
+          "source_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Route": {
+        "type": "object",
+        "description": "The route. Distance and duration are null while no routing source is connected.",
+        "required": [
+          "distance_meters",
+          "duration_seconds",
+          "source"
+        ],
+        "properties": {
+          "distance_meters": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "Dispatch": {
+        "type": "object",
+        "description": "What is known about the dispatch. The dispatch is simulated, and the response says so.",
+        "required": [
+          "mode",
+          "simulated",
+          "state"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simulated"
+            ]
+          },
+          "simulated": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "responded",
+              "assigned",
+              "unconfirmed",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "Ride": {
+        "type": "object",
+        "required": [
+          "id",
+          "service_type",
+          "booking_mode",
+          "status",
+          "etag",
+          "requester",
+          "passenger",
+          "pickup",
+          "dropoff",
+          "fare",
+          "route",
+          "dispatch",
+          "environment",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_type": {
+            "type": "string",
+            "enum": [
+              "ride"
+            ]
+          },
+          "booking_mode": {
+            "type": "string",
+            "enum": [
+              "on_demand",
+              "scheduled",
+              "flexible_date"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Where the ride is. See the lifecycle document.",
+            "enum": [
+              "REQUESTED",
+              "FLEXIBLE_BOOKING_OPEN",
+              "FLEXIBLE_TIME_SELECTED",
+              "SCHEDULED",
+              "DISPATCH_WINDOW_OPEN",
+              "OFFERED",
+              "COUNTERED",
+              "SEARCHING",
+              "DRIVER_ASSIGNED",
+              "DRIVER_ARRIVING",
+              "DRIVER_ARRIVED",
+              "TRIP_STARTED",
+              "COMPLETED",
+              "CANCELLED",
+              "EXPIRED",
+              "NO_DRIVERS_AVAILABLE",
+              "FAILED"
+            ]
+          },
+          "etag": {
+            "type": "string",
+            "description": "The resource version. Return it in If-Match on a PATCH."
+          },
+          "requester": {
+            "$ref": "#/components/schemas/Requester"
+          },
+          "passenger": {
+            "$ref": "#/components/schemas/Passenger"
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "dropoff": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            }
+          },
+          "driver_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "expense_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500
+          },
+          "guest_notification_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The guest invitation, for a flexible-date ride."
+          },
+          "pickup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "booked_local_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fare": {
+            "$ref": "#/components/schemas/Fare"
+          },
+          "route": {
+            "$ref": "#/components/schemas/Route"
+          },
+          "dispatch": {
+            "$ref": "#/components/schemas/Dispatch"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RideEstimate": {
+        "type": "object",
+        "description": "A priced route. The estimate binds the booking mode and the time, so a ride created from it cannot change the intent.",
+        "required": [
+          "id",
+          "service_type",
+          "booking_mode",
+          "fare",
+          "expires_at",
+          "environment"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_type": {
+            "type": "string",
+            "enum": [
+              "ride"
+            ]
+          },
+          "booking_mode": {
+            "type": "string",
+            "enum": [
+              "on_demand",
+              "scheduled",
+              "flexible_date"
+            ]
+          },
+          "pickup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "booked_local_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "dropoff": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Point"
+            }
+          },
+          "distance_meters": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "route_source": {
+            "type": "string"
+          },
+          "route_source_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "availability": {
+            "type": "string"
+          },
+          "availability_source": {
+            "type": "string"
+          },
+          "fare": {
+            "type": "object",
+            "required": [
+              "recommended",
+              "currency",
+              "source"
+            ],
+            "properties": {
+              "recommended": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "source_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "description": "A ride type that can be booked.",
+        "required": [
+          "id",
+          "service_type",
+          "display_name",
+          "capabilities",
+          "currency",
+          "environment"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_type": {
+            "type": "string",
+            "enum": [
+              "ride",
+              "delivery"
+            ]
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "service_area": {
+            "type": "object",
+            "properties": {
+              "timezone": {
+                "type": "string"
+              }
+            }
+          },
+          "currency": {
+            "type": "string"
+          },
+          "availability": {
+            "type": "string"
+          },
+          "availability_source": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          }
+        }
+      },
+      "RideOffer": {
+        "type": "object",
+        "description": "A driver's response to the requester's offer. A response at the same price is an acceptance; a different price is a counter-offer.",
+        "required": [
+          "id",
+          "driver_label",
+          "offered_fare",
+          "currency",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "external_offer_id": {
+            "type": "string"
+          },
+          "driver_label": {
+            "type": "string"
+          },
+          "driver_rating": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "offered_fare": {
+            "type": "integer",
+            "description": "In minor units."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "arrival_estimate_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "distance_meters": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Event": {
+        "type": "object",
+        "description": "An immutable record of something that happened.",
+        "required": [
+          "id",
+          "type",
+          "created_at",
+          "api_version",
+          "environment",
+          "resource_type",
+          "resource_id",
+          "sequence",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "Namespaced, for example ride.offered."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "api_version": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          },
+          "resource_type": {
+            "type": "string",
+            "enum": [
+              "ride",
+              "delivery"
+            ]
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer",
+            "description": "The per-resource sequence."
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "WebhookEndpoint": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "event_types",
+          "enabled",
+          "environment"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "An HTTPS destination."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact types, groups such as ride.*, or *."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "signing_secret": {
+            "type": "string",
+            "description": "Shown once, when the endpoint is created."
+          },
+          "signing_secret_version": {
+            "type": "integer"
+          },
+          "signing_secret_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "WebhookDelivery": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "attempt_count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "in_progress",
+              "succeeded",
+              "dead_lettered",
+              "cancelled"
+            ]
+          },
+          "attempt_count": {
+            "type": "integer"
+          },
+          "next_attempt_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deadline_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "succeeded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "dead_lettered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_http_status": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DeliveryCourier": {
+        "type": "object",
+        "description": "A limited summary of the assigned courier. No identifiers are exposed.",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "rating": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryOffer": {
+        "type": "object",
+        "description": "A courier's response to the sender's offer. A response at the same price is an acceptance; a different price is a counter-offer.",
+        "required": [
+          "id",
+          "courier_label",
+          "offered_fare",
+          "currency",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "external_offer_id": {
+            "type": "string"
+          },
+          "courier_label": {
+            "type": "string"
+          },
+          "courier_rating": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "offered_fare": {
+            "type": "integer",
+            "description": "In minor units."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "arrival_estimate_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SimulationSettings": {
+        "type": "object",
+        "description": "The simulation's pace. The dispatch is simulated, and these are its timings.",
+        "required": [
+          "dispatch_delay_seconds",
+          "offer_window_seconds",
+          "progress_delay_seconds",
+          "driver_response_count"
+        ],
+        "properties": {
+          "dispatch_delay_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          },
+          "offer_window_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "progress_delay_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          },
+          "driver_response_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          }
+        }
+      },
+      "Simulation": {
+        "type": "object",
+        "required": [
+          "simulation"
+        ],
+        "properties": {
+          "simulation": {
+            "$ref": "#/components/schemas/SimulationSettings"
+          }
+        }
+      },
+      "Package": {
+        "type": "object",
+        "required": [
+          "dimensions_mm",
+          "weight_grams"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dimensions_mm": {
+            "type": "object",
+            "required": [
+              "length",
+              "width",
+              "height"
+            ],
+            "properties": {
+              "length": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              }
+            }
+          },
+          "weight_grams": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Contact": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "phone": {
+            "type": "string",
+            "description": "E.164. Stored encrypted; never returned."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DeliveryQuote": {
+        "type": "object",
+        "required": [
+          "id",
+          "service_type",
+          "fare",
+          "expires_at",
+          "environment"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_type": {
+            "type": "string",
+            "enum": [
+              "delivery"
+            ]
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "dropoff": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "package": {
+            "$ref": "#/components/schemas/Package"
+          },
+          "distance_meters": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "route_source": {
+            "type": "string"
+          },
+          "fare": {
+            "type": "object",
+            "required": [
+              "recommended",
+              "currency",
+              "source"
+            ],
+            "properties": {
+              "recommended": {
+                "type": "integer"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "source_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "required": [
+          "id",
+          "service_type",
+          "status",
+          "requester",
+          "sender",
+          "recipient",
+          "fare",
+          "route",
+          "environment"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_type": {
+            "type": "string",
+            "enum": [
+              "delivery"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "REQUESTED",
+              "CANCELLED",
+              "FAILED"
+            ]
+          },
+          "requester": {
+            "$ref": "#/components/schemas/Requester"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/Contact"
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/Contact"
+          },
+          "pickup": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "dropoff": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "package": {
+            "$ref": "#/components/schemas/Package"
+          },
+          "fare": {
+            "$ref": "#/components/schemas/Fare"
+          },
+          "route": {
+            "$ref": "#/components/schemas/Route"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "test",
+              "live"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LocationReading": {
+        "type": "object",
+        "description": "One device-reported location reading.",
+        "required": [
+          "ride_id",
+          "source",
+          "location",
+          "observed_at",
+          "received_at"
+        ],
+        "properties": {
+          "ride_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "driver_device_reported"
+            ]
+          },
+          "location": {
+            "type": "object",
+            "required": [
+              "latitude",
+              "longitude",
+              "accuracy_meters"
+            ],
+            "properties": {
+              "latitude": {
+                "type": "number"
+              },
+              "longitude": {
+                "type": "number"
+              },
+              "accuracy_meters": {
+                "type": "number"
+              }
+            }
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DriverSummary": {
+        "type": "object",
+        "description": "A limited summary of the assigned driver. No identifiers are exposed.",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "GuestNotification": {
+        "type": "object",
+        "description": "The guest invitation for a flexible-date ride.",
+        "required": [
+          "notification_id"
+        ],
+        "properties": {
+          "notification_id": {
+            "type": "string"
+          },
+          "guest_action_token": {
+            "type": "string",
+            "description": "The one-time capability. Returned once, on retrieval."
+          }
+        }
+      }
+    },
+    "responses": {
+      "Unauthenticated": {
+        "description": "The credential is missing, expired, or invalid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The credential does not grant what this needs.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "There is no such resource for this caller.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The request conflicts with the resource's state.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PreconditionFailed": {
+        "description": "The resource has changed since it was read.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "The request is well formed but its values are not valid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "The request limit has been reached.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Seconds to wait."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "A dependency is not available. Retry later.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "x-error-reasons": [
+    "ambiguous_local_time",
+    "authentication_required",
+    "authentication_unavailable",
+    "booking_mode_unavailable",
+    "booking_not_selectable",
+    "date_mismatch",
+    "delivery_courier_unassigned",
+    "delivery_courier_unavailable",
+    "delivery_not_cancellable",
+    "delivery_offer_below_recommended",
+    "delivery_offer_currency_mismatch",
+    "delivery_offer_not_acceptable",
+    "delivery_offer_not_available",
+    "delivery_offer_not_changeable",
+    "delivery_surface_deferred",
+    "device_authentication_required",
+    "device_ride_mismatch",
+    "environment_read_only",
+    "idempotency_conflict",
+    "idempotency_key_required",
+    "idempotency_key_reused",
+    "insufficient_scope",
+    "invalid_credential",
+    "invalid_cursor",
+    "invalid_device_credential",
+    "invalid_field",
+    "invalid_guest_action",
+    "invalid_json",
+    "invalid_location",
+    "invalid_location_timestamp",
+    "invalid_query",
+    "key_management_unavailable",
+    "key_not_found",
+    "key_secret_unavailable",
+    "nonexistent_local_time",
+    "notification_already_retrieved",
+    "offered_fare_below_recommended",
+    "out_of_order_location_update",
+    "package_out_of_policy",
+    "precondition_failed",
+    "quote_already_consumed",
+    "quote_expired",
+    "rate_limit_exceeded",
+    "rate_limit_unavailable",
+    "request_in_progress",
+    "resource_not_found",
+    "ride_driver_unassigned",
+    "ride_driver_unavailable",
+    "ride_location_unavailable",
+    "ride_not_cancellable",
+    "ride_not_reschedulable",
+    "ride_offer_below_recommended",
+    "ride_offer_currency_mismatch",
+    "ride_offer_not_acceptable",
+    "ride_offer_not_available",
+    "ride_offer_not_changeable",
+    "ride_terminal",
+    "ride_transition_not_allowed",
+    "sandbox_signup_disabled",
+    "schedule_out_of_policy",
+    "signup_rate_limit_exceeded",
+    "signup_replay_unavailable",
+    "signup_temporarily_unavailable",
+    "signup_unavailable",
+    "stale_location_update",
+    "stops_unavailable",
+    "timezone_mismatch",
+    "too_many_stops",
+    "unsupported_delivery_change",
+    "webhook_delivery_not_replayable",
+    "webhooks_unavailable"
+  ]
+}
