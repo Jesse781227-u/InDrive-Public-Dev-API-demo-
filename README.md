@@ -162,6 +162,10 @@ python scripts\build_openapi.py
 
 ## Running it
 
+For a hosted portfolio demo, follow the [Railway deployment guide](docs/deploy-railway.md).
+It configures a web service, a separate worker, PostgreSQL, Redis, and the
+one-time product seed.
+
 Requires Python 3.11 or later, PostgreSQL 15+, and Redis.
 
 `TRUSTED_PROXY` defaults to false. Enable it only when the app is reachable
