@@ -1,6 +1,21 @@
 {
   "$schema": "https://schema.railpack.com",
   "provider": "python",
+  "steps": {
+    "install-package": {
+      "inputs": [
+        {
+          "step": "packages:mise"
+        },
+        {
+          "local": true
+        }
+      ],
+      "commands": [
+        "pip install ."
+      ]
+    }
+  },
   "deploy": {
     "startCommand": "python -m flask --app indrive:create_app worker"
   }
