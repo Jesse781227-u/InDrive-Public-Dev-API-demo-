@@ -2,6 +2,6 @@
   "$schema": "https://schema.railpack.com",
   "provider": "python",
   "deploy": {
-    "startCommand": "python -c 'import gunicorn, flask' && python -m gunicorn --bind 0.0.0.0:${PORT} 'indrive:create_app()'"
+    "startCommand": "python -m gunicorn --bind 0.0.0.0:${PORT} 'indrive:create_app()'"
   }
 }

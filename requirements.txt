@@ -1,0 +1,5 @@
+# Railpack only installs Python dependencies when a requirements.txt, uv.lock,
+# poetry.lock, pdm.lock, or Pipfile is present - a bare pyproject.toml is not
+# enough. The "." entry installs this package together with its [project]
+# dependencies declared in pyproject.toml.
+.
