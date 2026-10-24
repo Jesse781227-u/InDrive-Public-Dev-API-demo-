@@ -2,6 +2,6 @@
   "$schema": "https://schema.railpack.com",
   "provider": "python",
   "deploy": {
-    "startCommand": "if [ -x /app/.venv/bin/gunicorn ]; then exec /app/.venv/bin/gunicorn --bind 0.0.0.0:${PORT} 'indrive:create_app()'; else echo DIAG-PATH=$PATH; echo DIAG-VENV=$VIRTUAL_ENV; ls /app/.venv/bin 2>/dev/null | head -20; ls /usr/local/bin 2>/dev/null | head -20; python -c 'import sys; print(\"EXE\", sys.executable)'; fi"
+    "startCommand": "python -c 'import gunicorn, flask' && python -m gunicorn --bind 0.0.0.0:${PORT} 'indrive:create_app()'"
   }
 }
