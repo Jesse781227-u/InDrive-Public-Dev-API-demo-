@@ -1,0 +1,8 @@
+file:///app
+gunicorn>=23,<24
+psycopg[binary]>=3.2,<4
+redis>=5,<7
+Flask>=3.1,<4
+alembic>=1.14,<2
+SQLAlchemy>=2.0,<3
+cryptography>=44,<46

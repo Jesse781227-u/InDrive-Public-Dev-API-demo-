@@ -12,11 +12,11 @@
         }
       ],
       "commands": [
-        "pip install ."
+        "pip install -r requirements.txt"
       ]
     }
   },
   "deploy": {
-    "startCommand": "python -m flask --app indrive:create_app worker"
+    "startCommand": "/app/.venv/bin/python -m flask --app indrive:create_app worker"
   }
 }
