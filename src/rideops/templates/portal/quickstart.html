@@ -1,33 +1,45 @@
 {% extends "portal/base.html" %}
+{% from "portal/_macros.html" import icon %}
 {% macro tabs(id) %}
 <div class="code" id="{{ id }}" data-tabs>
   <div class="code__tabs" role="tablist">
+    <span class="code__dots" aria-hidden="true"><i></i><i></i><i></i></span>
     <button class="code__tab" role="tab" data-lang="curl">curl</button>
     <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
     <button class="code__tab" role="tab" data-lang="python">Python</button>
-    <span style="flex: 1;"></span>
+    <span class="code__spacer"></span>
     <button class="code__tab" type="button" data-copy="{{ id }}">Copy</button>
   </div>
   {{ caller() }}
 </div>
 {% endmacro %}
 {% block content %}
-<article>
-  <p class="eyebrow">Quickstart</p>
-  <h1 class="display">A first ride in five calls</h1>
-  <p class="section__lead" style="margin-top: var(--space-3);">
-    Book a ride from Ikeja to Victoria Island, offer a price, and take a
-    driver's counter-offer. Prices are integers in kobo, so ₦1,800 is
-    <code class="mono">180000</code>. The examples are set up for this
-    deployment, at <code class="mono" data-base-url></code>.
-  </p>
+<section class="page-hero">
+  <div class="wrap">
+    <span class="kicker" data-hero>Quickstart</span>
+    <h1 data-hero>A first ride in five calls</h1>
+    <p data-hero>
+      Get a recommended fare, offer a price, and take a driver's counter-offer.
+      Prices are integers in kobo, so ₦1,800 is <code class="mono">180000</code>.
+      The examples point at this deployment: <code class="mono" data-base-url></code>.
+    </p>
+  </div>
+  <svg class="page-hero__art" viewBox="0 0 240 240" fill="none" aria-hidden="true">
+    <circle cx="120" cy="120" r="96" stroke="#b4ed00" stroke-width="2" stroke-dasharray="4 10"/>
+    <path data-route d="M40 180 C 90 180, 80 110, 130 100 S 190 50, 205 40" stroke="#b4ed00" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="40" cy="180" r="11" fill="#16191c" stroke="#b4ed00" stroke-width="4"/>
+    <circle cx="205" cy="40" r="11" fill="#b4ed00"/>
+  </svg>
+</section>
 
-  <ol class="steps section">
-    <li>
-      <div>
-        <h3>Get a key and set up your client</h3>
-        <p><a href="/developers/keys">Create a sandbox key</a>, then set it in your environment. The JavaScript runs on Node 18 or later; the Python needs <code class="mono">requests</code>.</p>
-        {% call tabs("setup") %}
+<div class="page-body">
+  <div class="wrap side-layout">
+    <ol class="steps">
+      <li data-reveal>
+        <div>
+          <h3>Get a key and set up your client</h3>
+          <p><a href="/developers/keys">Create a sandbox key</a>, then set it in your environment. The JavaScript runs on Node 18 or later, and the Python needs <code class="mono">requests</code>.</p>
+          {% call tabs("setup") %}
 <pre data-lang="curl">export INDRIVE_SANDBOX_KEY="sk_test_…"
 export BASE="{{ '{{BASE}}' }}"
 auth=(-H "Authorization: Bearer $INDRIVE_SANDBOX_KEY" -H "Content-Type: application/json")</pre>
@@ -58,87 +70,87 @@ def api(method, path, body=None):
     response = session.request(method, BASE + path, json=body)
     response.raise_for_status()
     return response.json()</pre>
-        {% endcall %}
-      </div>
-    </li>
+          {% endcall %}
+        </div>
+      </li>
 
-    <li>
-      <div>
-        <h3>Find the ride product</h3>
-        <p>Products are what can be booked here. Each one has a currency, <code class="mono">NGN</code>, and a time zone, <code class="mono">Africa/Lagos</code>.</p>
-        {% call tabs("products") %}
+      <li data-reveal>
+        <div>
+          <h3>Find the ride product</h3>
+          <p>Products are what can be booked. Each one has a currency, <code class="mono">NGN</code>, and a time zone, <code class="mono">Africa/Lagos</code>, the standard identifier for Nigerian time.</p>
+          {% call tabs("products") %}
 <pre data-lang="curl">PRODUCT=$(curl -s "$BASE/products?service_type=ride" "${auth[@]}" | jq -r '.products[0].id')</pre>
 <pre data-lang="js" hidden>const { products } = await api("GET", "/products?service_type=ride");
 const product = products[0].id;</pre>
 <pre data-lang="python" hidden>product = api("GET", "/products?service_type=ride")["products"][0]["id"]</pre>
-        {% endcall %}
-      </div>
-    </li>
+          {% endcall %}
+        </div>
+      </li>
 
-    <li>
-      <div>
-        <h3>Get the recommended fare</h3>
-        <p>An estimate fixes the route and returns the <strong>recommended minimum</strong> fare. It is valid for five minutes.</p>
-        {% call tabs("estimate") %}
+      <li data-reveal>
+        <div>
+          <h3>Get the recommended fare</h3>
+          <p>An estimate fixes the route and returns the <strong>recommended minimum</strong> fare. It's valid for five minutes.</p>
+          {% call tabs("estimate") %}
 <pre data-lang="curl">ESTIMATE=$(curl -s -X POST "$BASE/ride-estimates" "${auth[@]}" -d '{
   "product_id": "'$PRODUCT'",
   "booking_mode": "on_demand",
-  "pickup":  {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
-  "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Eko Hotel, Victoria Island"},
+  "pickup":  {"latitude": 6.6142, "longitude": 3.3581, "address": "Office reception"},
+  "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Hotel lobby"},
   "idempotency_key": "'$(uuidgen)'"
 }')
 echo "$ESTIMATE" | jq '.fare'</pre>
 <pre data-lang="js" hidden>const estimate = await api("POST", "/ride-estimates", {
   product_id: product,
   booking_mode: "on_demand",
-  pickup: { latitude: 6.6142, longitude: 3.3581, address: "Ikeja City Mall" },
-  dropoff: { latitude: 6.4253, longitude: 3.4268, address: "Eko Hotel, Victoria Island" },
+  pickup: { latitude: 6.6142, longitude: 3.3581, address: "Office reception" },
+  dropoff: { latitude: 6.4253, longitude: 3.4268, address: "Hotel lobby" },
 });
 console.log(estimate.fare); // { recommended: 150000, currency: "NGN", … }</pre>
 <pre data-lang="python" hidden>estimate = api("POST", "/ride-estimates", {
     "product_id": product,
     "booking_mode": "on_demand",
-    "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
-    "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Eko Hotel, Victoria Island"},
+    "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Office reception"},
+    "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Hotel lobby"},
 })
 print(estimate["fare"])  # {'recommended': 150000, 'currency': 'NGN', …}</pre>
-        {% endcall %}
-      </div>
-    </li>
+          {% endcall %}
+        </div>
+      </li>
 
-    <li>
-      <div>
-        <h3>Offer a price</h3>
-        <p>Create the ride with your offer. It can't be below the recommended minimum. A phone number can be written <code class="mono">0803…</code> or <code class="mono">+234803…</code>.</p>
-        {% call tabs("ride") %}
+      <li data-reveal>
+        <div>
+          <h3>Offer a price</h3>
+          <p>Create the ride with your offer. It can't be below the recommended minimum. A phone number can be written <code class="mono">0803…</code> or <code class="mono">+234803…</code>.</p>
+          {% call tabs("ride") %}
 <pre data-lang="curl">RIDE=$(curl -s -X POST "$BASE/rides" "${auth[@]}" -d '{
   "estimate_id": "'$(echo "$ESTIMATE" | jq -r .id)'",
-  "requester": {"name": "Lekki Stays front desk"},
+  "requester": {"name": "Hotel front desk"},
   "passenger": {"name": "Adaeze Okafor", "phone": "08031234567"},
   "offered_fare": 180000,
   "idempotency_key": "'$(uuidgen)'"
 }' | jq -r .id)</pre>
 <pre data-lang="js" hidden>const ride = await api("POST", "/rides", {
   estimate_id: estimate.id,
-  requester: { name: "Lekki Stays front desk" },
+  requester: { name: "Hotel front desk" },
   passenger: { name: "Adaeze Okafor", phone: "08031234567" },
   offered_fare: 180000, // N1,800
 });</pre>
 <pre data-lang="python" hidden>ride = api("POST", "/rides", {
     "estimate_id": estimate["id"],
-    "requester": {"name": "Lekki Stays front desk"},
+    "requester": {"name": "Hotel front desk"},
     "passenger": {"name": "Adaeze Okafor", "phone": "08031234567"},
     "offered_fare": 180000,  # N1,800
 })</pre>
-        {% endcall %}
-      </div>
-    </li>
+          {% endcall %}
+        </div>
+      </li>
 
-    <li>
-      <div>
-        <h3>Choose a driver</h3>
-        <p>After a few seconds, simulated drivers respond. Each one accepts your price or counters it. Accept the one you want; the ride moves to <code class="mono">DRIVER_ASSIGNED</code> at that price.</p>
-        {% call tabs("accept") %}
+      <li data-reveal>
+        <div>
+          <h3>Choose a driver</h3>
+          <p>After a few seconds, simulated drivers respond. Each one accepts your price or counters it. Accept the one you want, and the ride moves to <code class="mono">DRIVER_ASSIGNED</code> at that price.</p>
+          {% call tabs("accept") %}
 <pre data-lang="curl">curl -s "$BASE/rides/$RIDE/offers" "${auth[@]}" \
   | jq '.offers[] | {id, driver_label, offered_fare, arrival_estimate_seconds}'
 
@@ -158,20 +170,26 @@ cheapest = offers[0]  # sorted by price, lowest first
 
 assigned = api("PATCH", f"/rides/{ride['id']}", {"accepted_offer_id": cheapest["id"]})
 print(assigned["status"], assigned["fare"]["agreed"])</pre>
-        {% endcall %}
-      </div>
-    </li>
-  </ol>
+          {% endcall %}
+        </div>
+      </li>
+    </ol>
 
-  <section class="section card">
-    <div class="card__body">
-      <h2 class="display" style="font-size: var(--text-lg);">Next</h2>
-      <ul style="padding-left: 1.1rem;">
-        <li>Follow the trip without polling: <a href="/developers/webhooks">register a webhook</a>.</li>
-        <li>Send a parcel: <code class="mono">POST /delivery-quotes</code>, then <code class="mono">POST /deliveries</code> with up to three addresses. See the <a href="/docs">API reference</a>.</li>
-        <li>Watch the same ride in the <a href="/console">console</a>, and slow the simulation down to see the negotiation.</li>
-      </ul>
-    </div>
-  </section>
-</article>
+    <aside class="sticky" data-reveal>
+      <div class="panel">
+        <h2>What's next</h2>
+        <ul>
+          <li>Follow the trip without polling: <a href="/developers/webhooks">register a webhook</a>.</li>
+          <li>Send a parcel to up to three addresses: <a href="/docs/deliveries">the deliveries API</a>.</li>
+          <li>Watch the same ride in the <a href="/console">console</a>, and slow the simulation down to see the negotiation.</li>
+        </ul>
+      </div>
+      <div class="panel" style="margin-top: var(--space-4); background: var(--lime);">
+        <h2>No key yet?</h2>
+        <p style="margin-bottom: var(--space-4);">It takes thirty seconds and needs no account.</p>
+        <a class="pill pill--dark pill--sm" href="/developers/keys">Get a sandbox key</a>
+      </div>
+    </aside>
+  </div>
+</div>
 {% endblock %}

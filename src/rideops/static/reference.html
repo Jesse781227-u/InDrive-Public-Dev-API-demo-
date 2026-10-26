@@ -253,6 +253,161 @@
       text-align: center;
       color: var(--charcoal-faint);
     }
+    .brand {
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .ref__lead h1 {
+      font-family: var(--font-ui);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      text-transform: none;
+    }
+
+    .ref__heading {
+      margin: var(--space-6) 0 var(--space-3);
+      font-size: var(--text-md);
+      font-weight: 800;
+    }
+
+    .ref__cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+      gap: var(--space-4);
+    }
+
+    .ref__card {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+      padding: var(--space-5);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--charcoal);
+      text-decoration: none;
+      transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+    }
+
+    .ref__card:hover {
+      transform: translateY(-2px);
+      border-color: var(--green);
+      box-shadow: var(--shadow-lg);
+    }
+
+    .ref__card h3 {
+      font-size: var(--text-md);
+      font-weight: 800;
+    }
+
+    .ref__card p {
+      flex: 1;
+      color: var(--charcoal-soft);
+      font-size: var(--text-sm);
+    }
+
+    .ref__card-link {
+      color: var(--green-dark);
+      font-weight: 700;
+      font-size: var(--text-sm);
+    }
+
+    .ref__chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-1);
+    }
+
+    .ref__count {
+      margin-left: auto;
+      padding: 0 0.5rem;
+      border-radius: var(--radius-pill);
+      background: var(--surface-sunk);
+      color: var(--charcoal-faint);
+      font-size: var(--text-xs);
+      font-weight: 700;
+    }
+
+    .ref__crumbs {
+      margin-bottom: var(--space-3);
+      font-size: var(--text-sm);
+      color: var(--charcoal-faint);
+    }
+
+    .ref__index {
+      margin: var(--space-4) 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .ref__index a {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-3);
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius);
+      color: var(--charcoal);
+      text-decoration: none;
+      font-size: var(--text-sm);
+    }
+
+    .ref__index a:hover {
+      background: var(--beige-deep);
+    }
+
+    .ref__results {
+      margin-top: var(--space-2);
+      padding: var(--space-4);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--line);
+    }
+
+    .ref__results .ref__heading {
+      margin-top: 0;
+    }
+
+    .ref__pager {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--space-4);
+      margin-top: var(--space-6);
+    }
+
+    .ref__pager-link {
+      display: flex;
+      flex-direction: column;
+      padding: var(--space-4) var(--space-5);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--charcoal);
+      font-weight: 800;
+      text-decoration: none;
+    }
+
+    .ref__pager-link small {
+      color: var(--charcoal-faint);
+      font-weight: 600;
+    }
+
+    .ref__pager-link--next {
+      text-align: right;
+    }
+
+    .ref__pager-link:hover {
+      border-color: var(--green);
+    }
+
+    .ref__op {
+      scroll-margin-top: var(--space-5);
+    }
+
+    a.ref__code {
+      text-decoration: none;
+    }
   </style>
 </head>
 <body>
@@ -265,7 +420,7 @@
   <div class="shell">
     <aside class="sidebar">
       <div class="sidebar__brand">
-        <a class="brand" href="/console" aria-label="Back to the console">
+        <a class="brand" href="/" aria-label="Developer portal home">
           <img class="brand__mark" src="/static/brand/indrive-logo-dark.svg" alt="inDrive" width="99" height="24">
           <span class="brand__product">Open API Nigeria<small>Concept</small></span>
         </a>
@@ -280,7 +435,8 @@
       <div class="sidebar__footer">
         <strong>Described, not imported.</strong><br>
         This reference is rendered from the same document the application
-        serves at <a href="/openapi.json">/openapi.json</a>.
+        serves at <a href="/openapi.json">/openapi.json</a>.<br><br>
+        <a href="/">Developer portal</a> · <a href="/developers/quickstart">Quickstart</a>
       </div>
     </aside>
 

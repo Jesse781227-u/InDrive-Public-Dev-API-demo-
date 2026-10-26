@@ -18,6 +18,83 @@ from rideops.sandbox import issue_sandbox_key
 
 portal = Blueprint("portal", __name__)
 
+#: Photographs from Nigerian photographers, free under the Unsplash License.
+#: They are served by Unsplash, as its guidelines ask, and credited where
+#: they appear and on /about.
+PHOTOS = {
+    "hero": {
+        "id": "1618434772352-4e2ac5d9d0a4",
+        "alt": "A man with a backpack standing beside a yellow car",
+        "by": "Ayoola Salako",
+        "page": "https://unsplash.com/photos/l62A4-H566Y",
+    },
+    "rides": {
+        "id": "1618434772075-47936b9f2840",
+        "alt": "A man in a red jacket beside a yellow car",
+        "by": "Ayoola Salako",
+        "page": "https://unsplash.com/photos/xBzQWdpfDEU",
+    },
+    "delivery": {
+        "id": "1542990725-319ce3f87c0c",
+        "alt": "A man riding a motorcycle",
+        "by": "Adeboro Odunlami",
+        "page": "https://unsplash.com/photos/-gcjqiwbZdM",
+    },
+    "shop": {
+        "id": "1660583165282-546329047b15",
+        "alt": "People standing outside a shop",
+        "by": "Fahd Aminu",
+        "page": "https://unsplash.com/photos/qbRxe2XYx3k",
+    },
+    "parcels": {
+        "id": "1579998120084-16688be7b6d1",
+        "alt": "A woman standing beside cardboard boxes",
+        "by": "Mary",
+        "page": "https://unsplash.com/photos/gIAQHllMI2k",
+    },
+    "street": {
+        "id": "1697578878473-230ac9f2fc5b",
+        "alt": "A person riding a motorcycle down a street",
+        "by": "Francis Tokede",
+        "page": "https://unsplash.com/photos/Y7bSUin_bWo",
+    },
+    "van": {
+        "id": "1636063448667-a42a681a7847",
+        "alt": "A man driving a yellow van down a street",
+        "by": "Ben Iwara",
+        "page": "https://unsplash.com/photos/FHo82ziqAaQ",
+    },
+    "city": {
+        "id": "1654762550505-7c58277e0fac",
+        "alt": "People riding bikes down a street",
+        "by": "Francis Tokede",
+        "page": "https://unsplash.com/photos/G1c8iGBCC4g",
+    },
+}
+
+#: The sections of the API reference, each with its own page under /docs.
+API_SECTIONS = (
+    ("products", "Products", "What can be booked here, its currency, and its time zone."),
+    ("rides", "Rides", "Estimates, rides, offers, counter-offers, and the trip."),
+    ("guests", "Guests", "Let a guest choose the time of a flexible-date ride."),
+    ("deliveries", "Deliveries", "Parcels to up to three addresses with one courier."),
+    ("events", "Events", "The ordered, immutable record of everything that happened."),
+    ("webhooks", "Webhooks", "Signed, retried delivery of events to your endpoint."),
+    ("simulation", "Simulation", "The pace of the sandbox: slow it down or speed it up."),
+)
+
+def _operation_count() -> int:
+    """How many operations the API description documents."""
+    import json
+    from pathlib import Path
+
+    document = json.loads((Path(__file__).parent / "openapi.json").read_text(encoding="utf-8"))
+    methods = {"get", "post", "put", "patch", "delete"}
+    return sum(1 for item in document["paths"].values() for method in item if method in methods)
+
+
+OPERATION_COUNT = _operation_count()
+
 #: path -> (template, page title, navigation key)
 _PAGES = {
     "/": ("portal/index.html", "Build on inDrive in Nigeria", "home"),
@@ -39,6 +116,10 @@ def _page(path: str):
             product_name=PRODUCT_NAME,
             concept_notice=CONCEPT_NOTICE,
             concept_statement=CONCEPT_STATEMENT,
+            photos=PHOTOS,
+            api_sections=API_SECTIONS,
+            event_count=len(EVENT_CATALOGUE),
+            operation_count=OPERATION_COUNT,
         )
 
     view.__name__ = f"page_{nav}"

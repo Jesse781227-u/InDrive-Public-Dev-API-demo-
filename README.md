@@ -10,8 +10,8 @@
 
 What would a public inDrive API for Nigerian developers look like? This is a
 working answer: a developer portal, a REST API, signed webhooks, and an
-operations console. Hotels, online stores, and logistics startups in Lagos,
-Abuja, and Port Harcourt could use it to build inDrive rides and parcel
+operations console. Hotels, online stores, and logistics startups across
+Nigeria could use it to build inDrive rides and parcel
 deliveries into their own products.
 
 It keeps the part that makes inDrive different. The platform publishes a
@@ -43,8 +43,26 @@ fails if any surface drops it.
 | `/developers/quickstart` | A first ride in five calls, in curl, JavaScript, and Python. The examples point at the deployment serving them, and a test follows them call by call. |
 | `/developers/keys` | A self-serve sandbox key: no account, valid for 30 days, limited to 5 per hour from one address. |
 | `/developers/webhooks` | Registering an endpoint, verifying the signature, and the full event catalogue. |
-| `/docs` | The API reference, drawn from the OpenAPI document. |
+| `/docs` | The API reference: an overview, and one page per section (`/docs/products`, `/docs/rides`, `/docs/guests`, `/docs/deliveries`, `/docs/events`, `/docs/webhooks`, `/docs/simulation`). |
 | `/about` | What the project is and is not. |
+
+### The design
+
+The portal follows inDrive's own web design: short sentence-case headlines set
+heavy, image-led cards with large radii, pill buttons, lime as the accent, dark
+sections for emphasis, a repeated call to action, and a dense dark footer.
+
+- **Animation** uses [Motion](https://motion.dev) 11.11.13, the engine behind
+  Framer Motion, in its plain-JavaScript form, since the portal is not a React
+  app. It is loaded from jsDelivr with a subresource-integrity hash. The hero
+  plays a live negotiation on a phone, sections rise into view, the numbers
+  count up, and the photograph drifts. Everything is visible without the
+  script, and nothing moves for a reader who asks for reduced motion.
+- **Photographs** are by Nigerian photographers, free under the Unsplash
+  License, served by Unsplash and credited on the image and on `/about`.
+- **Illustrations and icons** were drawn for this project. inDrive's logo is
+  used, as a deliberate choice for the concept; inDrive's own photographs and
+  illustrations are not.
 
 ## Made for Nigeria
 
@@ -55,8 +73,7 @@ fails if any surface drops it.
   `0803 123 4567`, `2348031234567`, and `+2348031234567` are all accepted and
   stored as `+2348031234567`. Numbers from outside Nigeria are refused.
 - **Local routes, drivers, and vehicles.** The console has sample routes in
-  Lagos (Ikeja to Victoria Island, Lekki to Yaba), Abuja (Wuse 2 to the
-  airport), and Port Harcourt. The simulated drivers drive Corollas and Camrys,
+  Nigeria. The simulated drivers drive Corollas and Camrys,
   and the couriers ride Bajaj Boxers.
 
 ## The product

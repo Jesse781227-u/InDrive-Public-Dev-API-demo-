@@ -3,27 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#fffef4">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="{{ concept_notice }} A concept of a public API for rides and deliveries in Nigeria.">
   <title>{{ title }} · {{ product_name }}</title>
+  <link rel="preconnect" href="https://images.unsplash.com">
   <link rel="stylesheet" href="/static/console.css">
   <link rel="stylesheet" href="/static/portal.css">
   <link rel="icon" href="/static/brand/indrive-logo-dark.svg" type="image/svg+xml">
 </head>
-<body>
+<body class="portal">
   <a class="skip-link" href="#main">Skip to content</a>
   <div class="concept-banner" role="note">
     <strong>Personal concept project.</strong> Not an inDrive product, and not affiliated with or endorsed by inDrive.
     Every ride, driver, and price here is simulated. <a href="/about">About this project</a>
   </div>
 
-  <header class="site-header">
-    <div class="site-header__inner">
+  <header class="site-header" id="site-header">
+    <div class="wrap site-header__inner">
       <a class="brand" href="/" aria-label="{{ product_name }} home">
         <img class="brand__mark" src="/static/brand/indrive-logo-dark.svg" alt="inDrive" width="99" height="24">
         <span class="brand__product">Open API Nigeria<small>Concept</small></span>
       </a>
-      <nav class="site-nav" aria-label="Developer portal">
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+      <nav class="site-nav" id="site-nav" aria-label="Developer portal">
         {% for key, href, label in [
           ("quickstart", "/developers/quickstart", "Quickstart"),
           ("reference", "/docs", "API reference"),
@@ -33,22 +35,58 @@
         ] %}
         <a href="{{ href }}"{% if nav == key %} aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
-        <a class="btn btn--sm" href="/developers/keys"{% if nav == "keys" %} aria-current="page"{% endif %}>Get a sandbox key</a>
+        <a class="pill pill--sm" href="/developers/keys"{% if nav == "keys" %} aria-current="page"{% endif %}>Get a sandbox key</a>
       </nav>
     </div>
   </header>
 
-  <main class="page" id="main" tabindex="-1">
+  <main id="main" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 
   <footer class="site-footer">
-    <div class="site-footer__inner">
-      <p><strong>{{ product_name }}</strong> is a personal concept, not a product.</p>
-      <p>{{ concept_statement }}</p>
+    <div class="wrap">
+      <div class="site-footer__grid">
+        <div class="site-footer__brand">
+          <img src="/static/brand/indrive-logo-white.svg" alt="inDrive" width="99" height="24">
+          <p>A concept of how inDrive's fair, negotiated rides and deliveries could reach Nigerian developers through a public API.</p>
+        </div>
+        <div>
+          <h2>Build</h2>
+          <ul>
+            <li><a href="/developers/quickstart">Quickstart</a></li>
+            <li><a href="/developers/keys">Sandbox keys</a></li>
+            <li><a href="/developers/webhooks">Webhooks</a></li>
+            <li><a href="/openapi.json">OpenAPI document</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Reference</h2>
+          <ul>
+            {% for slug, name, _ in api_sections %}
+            <li><a href="/docs/{{ slug }}">{{ name }}</a></li>
+            {% endfor %}
+          </ul>
+        </div>
+        <div>
+          <h2>This project</h2>
+          <ul>
+            <li><a href="/about">About the concept</a></li>
+            <li><a href="/console">Operations console</a></li>
+            <li><a href="/about#photos">Photo credits</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="site-footer__legal">
+        <p><strong>{{ product_name }}</strong> is a personal concept, not a product. {{ concept_statement }}</p>
+        <p>Photographs by Nigerian photographers, used under the Unsplash License. Illustrations and icons were drawn for this project.</p>
+      </div>
     </div>
   </footer>
 
-  <script src="/static/portal.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/motion@11.11.13/dist/motion.js"
+          integrity="sha384-czaB7zH9slIhvFgUxhO8sSnYf4cnCeV2N3zOvDnNKFzRKu5AwqDKEZlCLsaQkoop"
+          crossorigin="anonymous" defer></script>
+  <script src="/static/portal.js" defer></script>
 </body>
 </html>

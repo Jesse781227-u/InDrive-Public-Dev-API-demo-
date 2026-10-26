@@ -288,7 +288,20 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
 
     @app.get("/docs")
     def docs():
-        """The rendered API reference."""
+        """The rendered API reference: an overview of its sections."""
+        return send_from_directory(app.static_folder, "reference.html")
+
+    @app.get("/docs/<string:section>")
+    def docs_section(section: str):
+        """One section of the API reference, such as /docs/rides."""
+        from pathlib import Path
+        import json
+
+        document = json.loads((Path(__file__).parent / "openapi.json").read_text(encoding="utf-8"))
+        if section not in {tag["name"] for tag in document.get("tags", [])}:
+            response = send_from_directory(app.static_folder, "reference.html")
+            response.status_code = 404
+            return response
         return send_from_directory(app.static_folder, "reference.html")
 
     @app.get("/openapi.json")

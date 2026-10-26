@@ -1,56 +1,75 @@
 {% extends "portal/base.html" %}
+{% from "portal/_macros.html" import photo %}
 {% block content %}
-<article class="prose">
-  <p class="eyebrow">About this project</p>
-  <h1 class="display">A personal concept, not an inDrive product</h1>
-
-  <div class="notice" role="note" style="margin: var(--space-5) 0;">
-    {{ concept_statement }}
+<section class="page-hero">
+  <div class="wrap">
+    <span class="kicker" data-hero>About this project</span>
+    <h1 data-hero>A personal concept, not an inDrive product</h1>
+    <p data-hero>Why it exists, what's real, what's simulated, and who took the photographs.</p>
   </div>
+</section>
 
-  <h2 class="display">What it is</h2>
-  <p>
-    {{ product_name }} is a working prototype of a public developer API that
-    inDrive could offer in Nigeria. It answers a practical question: what
-    would it take for Nigerian businesses, such as hotels, online stores, and
-    logistics startups, to build inDrive's rides and deliveries into their own
-    products?
-  </p>
-  <p>
-    It is built to look and feel like part of the inDrive ecosystem: the same
-    colours and type, the same negotiated fare, and the API conventions inDrive
-    publishes for its own engineering. That look is the point of the pitch.
-    It is <strong>not</strong> a claim to be inDrive.
-  </p>
+<div class="page-body">
+  <article class="wrap prose">
+    <p class="statement" data-reveal>{{ concept_statement }}</p>
 
-  <h2 class="display">What is real and what is simulated</h2>
-  <ul>
-    <li><strong>Real:</strong> the API, its validation, idempotency, and
-      conditional updates; the ride and delivery state machines; the
-      database; signed webhook delivery with retries; the OpenAPI
-      description; the console.</li>
-    <li><strong>Simulated:</strong> every driver, courier, counter-offer,
-      arrival, and trip. Nothing here connects to inDrive or to any other
-      ride platform, and no real driver is ever dispatched.</li>
-    <li><strong>Never collected:</strong> payments. No card, bank, or wallet
-      is involved.</li>
-  </ul>
+    <h2 data-reveal>What it is</h2>
+    <p>
+      {{ product_name }} is a working prototype of a public developer API that
+      inDrive could offer in Nigeria. It answers a practical question: what
+      would it take for Nigerian businesses, such as hotels, online stores, and
+      logistics startups, to build inDrive's rides and deliveries into their own
+      products?
+    </p>
+    <p>
+      It's built to look and feel like part of the inDrive ecosystem: the same
+      colours and type, the same negotiated fare, and the API conventions inDrive
+      publishes for its own engineering. That look is the point of the pitch.
+      It is <strong>not</strong> a claim to be inDrive.
+    </p>
 
-  <h2 class="display">Why Nigeria</h2>
-  <p>
-    Lagos, Abuja, and Port Harcourt have busy developer communities and
-    businesses that move people and parcels every day, and those businesses
-    usually coordinate rides by phone. A public API that keeps inDrive's
-    offer-and-counter model would let them build booking straight into their
-    own tools.
-  </p>
+    <figure class="split-photo" data-reveal>
+      {{ photo(photos.city, sizes="(max-width: 900px) 92vw, 44rem") }}
+    </figure>
 
-  <h2 class="display">The brand</h2>
-  <p>
-    The inDrive name and logo are trademarks of their owner. They appear here
-    only to show the concept in context. If you represent inDrive and want
-    the branding changed or removed, contact the author through the project's
-    repository and it will be done.
-  </p>
-</article>
+    <h2 data-reveal>What's real and what's simulated</h2>
+    <ul>
+      <li><strong>Real:</strong> the API, its validation, idempotency, and
+        conditional updates; the ride and delivery state machines; the
+        database; signed webhook delivery with retries; the OpenAPI
+        description; the console.</li>
+      <li><strong>Simulated:</strong> every driver, courier, counter-offer,
+        arrival, and trip. Nothing here connects to inDrive or to any other
+        ride platform, and no real driver is ever dispatched.</li>
+      <li><strong>Never collected:</strong> payments. No card, bank, or wallet
+        is involved.</li>
+    </ul>
+
+    <h2 data-reveal>Why Nigeria</h2>
+    <p>
+      Nigeria has a fast-growing developer community and businesses that move
+      people and parcels every day, usually coordinating rides and dispatch
+      riders by phone. A public API that keeps inDrive's offer-and-counter
+      model would let them build booking straight into their own tools.
+    </p>
+
+    <h2 data-reveal>The brand</h2>
+    <p>
+      The inDrive name and logo are trademarks of their owner. They appear here
+      only to show the concept in context. inDrive's own photographs and
+      illustrations are not used: the illustrations and icons were drawn for
+      this project. If you represent inDrive and want the branding changed or
+      removed, contact the author through the project's repository and it will
+      be done.
+    </p>
+
+    <h2 id="photos" data-reveal>Photographs</h2>
+    <p>The photographs are by Nigerian photographers, used under the Unsplash License and served by Unsplash:</p>
+    <ul class="credits">
+      {% for key, item in photos.items() %}
+      <li><a href="{{ item.page }}?utm_source=indrive_open_api_ng_concept&utm_medium=referral" rel="noopener" target="_blank">{{ item.alt }}</a> by {{ item.by }}</li>
+      {% endfor %}
+    </ul>
+  </article>
+</div>
 {% endblock %}

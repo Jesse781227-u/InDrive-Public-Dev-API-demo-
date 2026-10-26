@@ -1,0 +1,32 @@
+{#- A photograph served by Unsplash at the sizes the layout needs, with its
+    photographer credited on the image. -#}
+{% macro photo(item, sizes="100vw", eager=false, credit=true, attrs="") -%}
+{%- set base = "https://images.unsplash.com/photo-" ~ item.id ~ "?auto=format&fit=crop&q=70" -%}
+<img src="{{ base }}&w=1200"
+     srcset="{{ base }}&w=480 480w, {{ base }}&w=800 800w, {{ base }}&w=1200 1200w, {{ base }}&w=1800 1800w"
+     sizes="{{ sizes }}" alt="{{ item.alt }}"
+     {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} decoding="async" {{ attrs|safe }}>
+{%- if credit %}
+<a class="photo-credit" href="{{ item.page }}?utm_source=indrive_open_api_ng_concept&utm_medium=referral" rel="noopener" target="_blank">Photo: {{ item.by }} / Unsplash</a>
+{%- endif %}
+{%- endmacro %}
+
+{#- Line icons drawn for this project, in the stroke style of the console. -#}
+{% macro icon(name) -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if name == "products" %}<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="3.5"/>
+{%- elif name == "rides" %}<path d="M4 16.5V18a1 1 0 0 0 1 1h1.5a1 1 0 0 0 1-1v-1M16.5 17v1a1 1 0 0 0 1 1H19a1 1 0 0 0 1-1v-1.5M3 14l1.9-5.6A2.5 2.5 0 0 1 7.3 6.7h9.4a2.5 2.5 0 0 1 2.4 1.7L21 14v3H3v-3Z"/><circle cx="7.5" cy="14" r="1"/><circle cx="16.5" cy="14" r="1"/>
+{%- elif name == "guests" %}<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m9 15 2 2 4-4"/>
+{%- elif name == "deliveries" %}<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/><path d="m8 5.2 8 4.6"/>
+{%- elif name == "events" %}<path d="M4 6h10M4 12h16M4 18h12"/><circle cx="18" cy="6" r="2"/>
+{%- elif name == "webhooks" %}<path d="M9.5 8.5a3.5 3.5 0 1 1 5.6 2.8L12 17"/><path d="M6.4 13.6A3.5 3.5 0 1 0 9 19.5h6"/><path d="M17.6 13.4a3.5 3.5 0 1 1-2.1 6.1"/>
+{%- elif name == "simulation" %}<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>
+{%- elif name == "shield" %}<path d="M12 3 5 6v5.5c0 4.3 2.9 8.1 7 9.5 4.1-1.4 7-5.2 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>
+{%- elif name == "key" %}<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l2 2M14 9l2 2"/>
+{%- elif name == "doc" %}<path d="M7 3h7l4 4v14H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v4h4M9.5 12h5M9.5 16h5"/>
+{%- elif name == "sync" %}<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/>
+{%- elif name == "naira" %}<path d="M7 20V4l10 16V4M4.5 10h15M4.5 14h15"/>
+{%- elif name == "phone" %}<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}

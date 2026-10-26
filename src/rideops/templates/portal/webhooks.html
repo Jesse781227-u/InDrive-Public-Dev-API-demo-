@@ -1,23 +1,38 @@
 {% extends "portal/base.html" %}
 {% block content %}
-<article>
-  <p class="eyebrow">Webhooks</p>
-  <h1 class="display">Hear about a ride as it happens</h1>
-  <p class="section__lead" style="margin-top: var(--space-3);">
-    Register an HTTPS endpoint and the API sends every event you subscribe
-    to, signed, in order for each ride, and retried until your endpoint
-    accepts it.
-  </p>
+<section class="page-hero">
+  <div class="wrap">
+    <span class="kicker" data-hero>Webhooks</span>
+    <h1 data-hero>Hear about a ride as it happens</h1>
+    <p data-hero>
+      Register an HTTPS endpoint and the API sends every event you subscribe
+      to, signed, in order for each ride, and retried until your endpoint
+      accepts it.
+    </p>
+  </div>
+  <svg class="page-hero__art" viewBox="0 0 240 240" fill="none" aria-hidden="true">
+    <path d="M95 85a35 35 0 1 1 56 28l-31 60" stroke="#b4ed00" stroke-width="10" stroke-linecap="round"/>
+    <path d="M64 136a35 35 0 1 0 26 59h60" stroke="#b4ed00" stroke-width="10" stroke-linecap="round"/>
+    <path d="M176 134a35 35 0 1 1-21 61" stroke="#b4ed00" stroke-width="10" stroke-linecap="round"/>
+  </svg>
+</section>
 
-  <section class="section">
-    <h2 class="display" style="font-size: var(--text-lg);">Register an endpoint</h2>
-    <p class="section__lead">Subscribe to exact types, a group such as <code class="mono">ride.*</code>, or everything with <code class="mono">*</code>. The signing secret is returned once.</p>
-    <div class="code" id="register" data-tabs>
-      <div class="code__tabs" role="tablist">
-        <button class="code__tab" role="tab" data-lang="curl">curl</button>
-        <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
-        <button class="code__tab" role="tab" data-lang="python">Python</button>
+<div class="page-body">
+  <div class="wrap stack" style="gap: clamp(3rem, 6vw, 4.5rem);">
+    <section data-reveal>
+      <div class="section-head">
+        <h2 style="font-size: clamp(1.6rem, 3vw, 2.2rem);">Register an endpoint</h2>
+        <p>Subscribe to exact types, a group such as <code class="mono">ride.*</code>, or everything with <code class="mono">*</code>. The signing secret is returned once.</p>
       </div>
+      <div class="code" id="register" data-tabs>
+        <div class="code__tabs" role="tablist">
+          <span class="code__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <button class="code__tab" role="tab" data-lang="curl">curl</button>
+          <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
+          <button class="code__tab" role="tab" data-lang="python">Python</button>
+          <span class="code__spacer"></span>
+          <button class="code__tab" type="button" data-copy="register">Copy</button>
+        </div>
 <pre data-lang="curl">curl -X POST {{ '{{BASE}}' }}/webhooks \
   -H "Authorization: Bearer $INDRIVE_SANDBOX_KEY" \
   -H "Content-Type: application/json" \
@@ -51,22 +66,27 @@ response = requests.post(
     },
 )
 signing_secret = response.json()["signing_secret"]  # shown once</pre>
-    </div>
-  </section>
-
-  <section class="section">
-    <h2 class="display" style="font-size: var(--text-lg);">Verify the signature</h2>
-    <p class="section__lead">
-      <code class="mono">X-Webhook-Signature</code> is <code class="mono">v1=</code> followed by
-      HMAC-SHA256 of <code class="mono">&lt;timestamp&gt;.&lt;raw body&gt;</code>, keyed with your
-      signing secret. The timestamp is in <code class="mono">X-Webhook-Signature-Timestamp</code>.
-      Compute it over the raw bytes, before any JSON parsing.
-    </p>
-    <div class="code" id="verify" data-tabs>
-      <div class="code__tabs" role="tablist">
-        <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
-        <button class="code__tab" role="tab" data-lang="python">Python</button>
       </div>
+    </section>
+
+    <section data-reveal>
+      <div class="section-head">
+        <h2 style="font-size: clamp(1.6rem, 3vw, 2.2rem);">Verify the signature</h2>
+        <p>
+          <code class="mono">X-Webhook-Signature</code> is <code class="mono">v1=</code> followed by
+          HMAC-SHA256 of <code class="mono">&lt;timestamp&gt;.&lt;raw body&gt;</code>, keyed with your
+          signing secret. The timestamp is in <code class="mono">X-Webhook-Signature-Timestamp</code>.
+          Compute it over the raw bytes, before any JSON parsing.
+        </p>
+      </div>
+      <div class="code" id="verify" data-tabs>
+        <div class="code__tabs" role="tablist">
+          <span class="code__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
+          <button class="code__tab" role="tab" data-lang="python">Python</button>
+          <span class="code__spacer"></span>
+          <button class="code__tab" type="button" data-copy="verify">Copy</button>
+        </div>
 <pre data-lang="js">import crypto from "node:crypto";
 
 export function isGenuine(rawBody, headers, secret) {
@@ -76,7 +96,7 @@ export function isGenuine(rawBody, headers, secret) {
     .update(`${timestamp}.${rawBody}`)
     .digest("hex");
   const supplied = headers["x-webhook-signature"] ?? "";
-  return supplied.length === expected.length &&
+  return supplied.length === expected.length &amp;&amp;
     crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
 }</pre>
 <pre data-lang="python" hidden>import hashlib, hmac
@@ -87,22 +107,25 @@ def is_genuine(raw_body: bytes, headers, secret: str) -> bool:
         secret.encode(), f"{timestamp}.".encode() + raw_body, hashlib.sha256
     ).hexdigest()
     return hmac.compare_digest(headers.get("X-Webhook-Signature", ""), f"v1={digest}")</pre>
-    </div>
-    <p class="faint" style="margin-top: var(--space-3); font-size: var(--text-sm);">
-      Delivery is at least once, so use the event's <code class="mono">id</code> to ignore duplicates.
-      A redirect or any response other than 2xx counts as a failure and is retried with backoff.
-    </p>
-  </section>
+      </div>
+      <p class="faint" style="margin-top: var(--space-4); font-size: var(--text-sm);">
+        Delivery is at least once, so use the event's <code class="mono">id</code> to ignore duplicates.
+        A redirect, or any response other than 2xx, counts as a failure and is retried with backoff.
+      </p>
+    </section>
 
-  <section class="section">
-    <h2 class="display" style="font-size: var(--text-lg);">Event types</h2>
-    <p class="section__lead">This is the list the API checks subscriptions against. It is also served as JSON at <a href="/developers/event-types">/developers/event-types</a>.</p>
-    <div class="card card__body--flush" style="overflow-x: auto;">
-      <table class="event-table">
-        <thead><tr><th scope="col">Type</th><th scope="col">When it is sent</th></tr></thead>
-        <tbody id="event-rows"><tr><td colspan="2" class="faint">Loading…</td></tr></tbody>
-      </table>
-    </div>
-  </section>
-</article>
+    <section data-reveal>
+      <div class="section-head">
+        <h2 style="font-size: clamp(1.6rem, 3vw, 2.2rem);">Event types</h2>
+        <p>This is the list the API checks subscriptions against. It's also served as JSON at <a href="/developers/event-types">/developers/event-types</a>.</p>
+      </div>
+      <div class="table-card">
+        <table class="event-table">
+          <thead><tr><th scope="col">Type</th><th scope="col">When it's sent</th></tr></thead>
+          <tbody id="event-rows"><tr><td colspan="2" class="faint">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
 {% endblock %}

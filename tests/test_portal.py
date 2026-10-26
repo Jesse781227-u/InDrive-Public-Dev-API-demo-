@@ -55,7 +55,7 @@ class PortalTestCase(unittest.TestCase):
     def tearDown(self):
         self.app.extensions["database_engine"].dispose()
 
-    def sandbox_key(self, name="Lekki Stays"):
+    def sandbox_key(self, name="Hotel front desk"):
         response = self.client.post(
             "/developers/sandbox-keys",
             json={"app_name": name, "acknowledge_concept": True},
@@ -99,7 +99,7 @@ class SandboxKeyTests(PortalTestCase):
     def test_a_key_is_issued_once_and_works(self):
         response = self.client.post(
             "/developers/sandbox-keys",
-            json={"app_name": "Lekki Stays", "acknowledge_concept": True},
+            json={"app_name": "Hotel front desk", "acknowledge_concept": True},
         )
         self.assertEqual(response.status_code, 201)
         data = response.json["data"]
@@ -198,8 +198,8 @@ class QuickstartTests(PortalTestCase):
             {
                 "product_id": product["id"],
                 "booking_mode": "on_demand",
-                "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
-                "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Eko Hotel"},
+                "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Office reception"},
+                "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Hotel lobby"},
             },
         )
         self.assertEqual(response.status_code, 201, response.json)
@@ -211,7 +211,7 @@ class QuickstartTests(PortalTestCase):
             "/rides",
             {
                 "estimate_id": self.estimate()["id"],
-                "requester": {"name": "Lekki Stays front desk"},
+                "requester": {"name": "Hotel front desk"},
                 "passenger": {"name": "Adaeze Okafor", "phone": phone},
                 "offered_fare": offered_fare,
             },
@@ -263,3 +263,48 @@ class QuickstartTests(PortalTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReferencePageTests(PortalTestCase):
+    """Each section of the API reference is its own page."""
+
+    def test_every_section_has_a_page(self):
+        tags = [tag["name"] for tag in json.loads(self.client.get("/openapi.json").get_data(as_text=True))["tags"]]
+        self.assertEqual(
+            set(tags), {"products", "rides", "guests", "deliveries", "events", "webhooks", "simulation"}
+        )
+        for tag in tags:
+            with self.subTest(tag=tag):
+                response = self.client.get(f"/docs/{tag}")
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(CONCEPT_NOTICE, visible_text(response.get_data(as_text=True)))
+
+    def test_an_unknown_section_is_not_found(self):
+        self.assertEqual(self.client.get("/docs/payments").status_code, 404)
+
+    def test_the_home_page_links_to_every_section(self):
+        body = self.client.get("/").get_data(as_text=True)
+        for tag in ("products", "rides", "guests", "deliveries", "events", "webhooks", "simulation"):
+            self.assertIn(f'href="/docs/{tag}"', body)
+
+
+class CopyTests(PortalTestCase):
+    """The product speaks of Nigeria, not of particular cities."""
+
+    CITIES = re.compile(r"Lagos|Abuja|Port Harcourt|Ikeja|Lekki|Victoria Island|Kano|Ibadan|Enugu", re.I)
+
+    def test_no_page_singles_out_a_city(self):
+        for path in PORTAL_PAGES + OTHER_PAGES + ("/static/console.js", "/static/portal.js"):
+            with self.subTest(path=path):
+                text = self.client.get(path).get_data(as_text=True).replace("Africa/Lagos", "")
+                self.assertIsNone(self.CITIES.search(text), path)
+
+    def test_every_photograph_is_credited(self):
+        body = self.client.get("/").get_data(as_text=True)
+        images = re.findall(r'<img src="https://images\.unsplash\.com/photo-([0-9a-f-]+)', body)
+        self.assertTrue(images)
+        about = self.client.get("/about").get_data(as_text=True)
+        from rideops.portal import PHOTOS
+
+        for item in PHOTOS.values():
+            self.assertIn(item["by"], about)

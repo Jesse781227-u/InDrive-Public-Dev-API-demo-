@@ -202,29 +202,18 @@
     return block;
   }
 
-  // ------------------------------------------------------------- render
+  // ------------------------------------------------------------- pages
 
-  function render(spec) {
-    clear(root);
-    clear(toc);
+  // /docs is the overview; /docs/<section> is one section of the API, such
+  // as /docs/rides. Each is its own page, with its own address.
+  var current = decodeURIComponent((window.location.pathname.split("/")[2] || "").toLowerCase());
 
-    var info = spec.info || {};
-    var lead = el("div", { class: "ref__lead" }, [
-      el("h1", { text: (info.title || "API") + " " + (info.version || "") }),
-      info.summary ? el("p", { style: "font-weight: 700;", text: info.summary }) : null,
-      info.description
-        ? el("p", { style: "margin-top: .6rem; white-space: pre-line;", text: info.description })
-        : null
-    ]);
-    if (spec.servers && spec.servers.length) {
-      lead.appendChild(
-        el("div", { class: "ref__servers" }, spec.servers.map(function (server) {
-          return el("span", { class: "ref__server", text: server.url });
-        }))
-      );
-    }
-    root.appendChild(lead);
+  function title(tag) {
+    return tag.charAt(0).toUpperCase() + tag.slice(1);
+  }
 
+  function groupByTag(spec) {
+    var order = (spec.tags || []).map(function (tag) { return tag.name; });
     var byTag = {};
     Object.keys(spec.paths || {}).forEach(function (path) {
       var item = spec.paths[path];
@@ -233,34 +222,176 @@
         var operation = item[method];
         var tag = (operation.tags && operation.tags[0]) || "other";
         if (!byTag[tag]) byTag[tag] = [];
-        byTag[tag].push({ path: path, method: method, operation: operation });
+        if (order.indexOf(tag) === -1) order.push(tag);
+        byTag[tag].push({ path: path, method: method, operation: operation, tag: tag });
       });
     });
+    return {
+      order: order.filter(function (tag) { return byTag[tag]; }),
+      byTag: byTag,
+      describe: function (tag) {
+        var found = (spec.tags || []).filter(function (entry) { return entry.name === tag; })[0];
+        return (found && found.description) || "";
+      }
+    };
+  }
 
-    Object.keys(byTag).forEach(function (tag) {
-      var section = el("section", { class: "ref__tag", "data-tag": tag }, [
-        el("h2", { text: tag })
-      ]);
-      byTag[tag].forEach(function (entry) {
-        section.appendChild(operationBlock(spec, entry.path, entry.method, entry.operation));
-      });
-      root.appendChild(section);
-      toc.appendChild(
-        el("a", { class: "nav__link", href: "#" + byTag[tag][0].operation.operationId, text: tag })
-      );
+  function navigation(groups) {
+    clear(toc);
+    toc.appendChild(el("a", {
+      class: "nav__link", href: "/docs", text: "Overview",
+      "aria-current": current ? null : "page"
+    }));
+    groups.order.forEach(function (tag) {
+      toc.appendChild(el("a", {
+        class: "nav__link",
+        href: "/docs/" + encodeURIComponent(tag),
+        "aria-current": tag === current ? "page" : null
+      }, [
+        title(tag),
+        el("span", { class: "ref__count", text: String(groups.byTag[tag].length) })
+      ]));
     });
   }
 
+  function methodChips(entries) {
+    var methods = [];
+    entries.forEach(function (entry) { if (methods.indexOf(entry.method) === -1) methods.push(entry.method); });
+    return el("div", { class: "ref__chips" }, methods.map(function (method) {
+      return el("span", { class: "ref__method ref__method--" + method, text: method });
+    }));
+  }
+
+  function renderOverview(spec, groups) {
+    var info = spec.info || {};
+    document.getElementById("view-title").textContent = "API reference";
+    document.title = "API reference · " + (info.title || "API");
+    var lead = el("div", { class: "ref__lead" }, [
+      el("p", { class: "eyebrow", text: "Version " + (info.version || "") }),
+      el("h1", { text: info.title || "API" }),
+      info.summary ? el("p", { style: "font-weight: 700;", text: info.summary }) : null,
+      info.description ? el("p", { style: "margin-top: .6rem; white-space: pre-line;", text: info.description.replace(/\*\*/g, "") }) : null
+    ]);
+    if (spec.servers && spec.servers.length) {
+      lead.appendChild(el("div", { class: "ref__servers" }, spec.servers.map(function (server) {
+        return el("span", { class: "ref__server", text: server.url });
+      })));
+    }
+    root.appendChild(lead);
+    root.appendChild(el("h2", { class: "ref__heading", text: "Sections" }));
+    root.appendChild(el("div", { class: "ref__cards" }, groups.order.map(function (tag) {
+      var entries = groups.byTag[tag];
+      return el("a", { class: "ref__card", href: "/docs/" + encodeURIComponent(tag) }, [
+        el("div", { class: "row row--between" }, [
+          el("h3", { text: title(tag) }),
+          el("span", { class: "ref__count", text: entries.length + (entries.length === 1 ? " operation" : " operations") })
+        ]),
+        el("p", { text: groups.describe(tag) }),
+        methodChips(entries),
+        el("span", { class: "ref__card-link", text: "Open " + title(tag) + " →" })
+      ]);
+    })));
+    root.appendChild(el("div", { class: "ref__results", id: "results", hidden: "" }));
+  }
+
+  function renderTag(spec, groups, tag) {
+    var entries = groups.byTag[tag];
+    var index = groups.order.indexOf(tag);
+    document.getElementById("view-title").textContent = title(tag);
+    document.title = title(tag) + " · API reference · " + ((spec.info && spec.info.title) || "API");
+
+    root.appendChild(el("nav", { class: "ref__crumbs", "aria-label": "Breadcrumb" }, [
+      el("a", { href: "/docs", text: "API reference" }), " / ", el("span", { text: title(tag) })
+    ]));
+    root.appendChild(el("div", { class: "ref__lead" }, [
+      el("h1", { text: title(tag) }),
+      el("p", { text: groups.describe(tag) }),
+      el("ul", { class: "ref__index" }, entries.map(function (entry) {
+        return el("li", {}, [
+          el("a", { href: "#" + entry.operation.operationId }, [
+            el("span", { class: "ref__method ref__method--" + entry.method, text: entry.method }),
+            el("span", { class: "ref__path", text: entry.path }),
+            el("span", { class: "faint", text: entry.operation.summary || "" })
+          ])
+        ]);
+      }))
+    ]));
+    var section = el("section", { class: "ref__tag", "data-tag": tag });
+    entries.forEach(function (entry) {
+      section.appendChild(operationBlock(spec, entry.path, entry.method, entry.operation));
+    });
+    root.appendChild(section);
+
+    var previous = groups.order[index - 1];
+    var next = groups.order[index + 1];
+    root.appendChild(el("nav", { class: "ref__pager", "aria-label": "Sections" }, [
+      previous ? el("a", { class: "ref__pager-link", href: "/docs/" + previous }, [el("small", { text: "Previous" }), title(previous)]) : el("span"),
+      next ? el("a", { class: "ref__pager-link ref__pager-link--next", href: "/docs/" + next }, [el("small", { text: "Next" }), title(next)]) : el("span")
+    ]));
+
+    if (window.location.hash) {
+      var target = document.getElementById(window.location.hash.slice(1));
+      if (target) target.scrollIntoView();
+    }
+  }
+
+  function renderMissing(groups) {
+    document.getElementById("view-title").textContent = "Not found";
+    root.appendChild(el("div", { class: "ref__lead" }, [
+      el("h1", { text: "There is no section called “" + current + "”" }),
+      el("p", { text: "The API reference has these sections:" }),
+      el("div", { class: "ref__codes", style: "margin-top: var(--space-3);" }, groups.order.map(function (tag) {
+        return el("a", { class: "ref__code", href: "/docs/" + tag, text: title(tag) });
+      }))
+    ]));
+  }
+
+  var groups = null;
+
+  function render(spec) {
+    clear(root);
+    groups = groupByTag(spec);
+    navigation(groups);
+    if (!current) renderOverview(spec, groups);
+    else if (groups.byTag[current]) renderTag(spec, groups, current);
+    else renderMissing(groups);
+  }
+
+  // On a section page, search narrows that page. On the overview, it lists
+  // the matching operations from every section, each linking to its page.
   function filter(term) {
     var needle = (term || "").trim().toLowerCase();
-    Array.prototype.forEach.call(root.querySelectorAll(".ref__op"), function (block) {
-      var text = block.textContent.toLowerCase();
-      block.hidden = needle !== "" && text.indexOf(needle) === -1;
+    if (!groups) return;
+    if (current) {
+      Array.prototype.forEach.call(root.querySelectorAll(".ref__op"), function (block) {
+        block.hidden = needle !== "" && block.textContent.toLowerCase().indexOf(needle) === -1;
+      });
+      return;
+    }
+    var results = document.getElementById("results");
+    var cards = root.querySelector(".ref__cards");
+    if (!results || !cards) return;
+    clear(results);
+    results.hidden = needle === "";
+    cards.hidden = needle !== "";
+    if (!needle) return;
+    var matches = [];
+    groups.order.forEach(function (tag) {
+      groups.byTag[tag].forEach(function (entry) {
+        var text = [entry.method, entry.path, entry.operation.summary, entry.operation.operationId, tag].join(" ").toLowerCase();
+        if (text.indexOf(needle) !== -1) matches.push(entry);
+      });
     });
-    Array.prototype.forEach.call(root.querySelectorAll(".ref__tag"), function (section) {
-      var visible = section.querySelectorAll(".ref__op:not([hidden])").length;
-      section.hidden = visible === 0;
-    });
+    results.appendChild(el("h2", { class: "ref__heading", text: matches.length + (matches.length === 1 ? " match" : " matches") }));
+    results.appendChild(el("ul", { class: "ref__index" }, matches.map(function (entry) {
+      return el("li", {}, [
+        el("a", { href: "/docs/" + entry.tag + "#" + entry.operation.operationId }, [
+          el("span", { class: "ref__method ref__method--" + entry.method, text: entry.method }),
+          el("span", { class: "ref__path", text: entry.path }),
+          el("span", { class: "faint", text: title(entry.tag) + " · " + (entry.operation.summary || "") })
+        ])
+      ]);
+    })));
   }
 
   search.addEventListener("input", function () {

@@ -1,103 +1,319 @@
 {% extends "portal/base.html" %}
+{% from "portal/_macros.html" import photo, icon %}
 {% block content %}
+
 <section class="hero">
-  <div>
-    <p class="eyebrow">A concept for developers in Nigeria</p>
-    <h1 class="display">Build on inDrive's fair-price rides</h1>
-    <p class="hero__lead">
-      What could a public inDrive API for Nigerian developers look like? This
-      concept is one answer. It lets your app book rides and parcel deliveries
-      in Lagos, Abuja, and Port Harcourt, using inDrive's model where the
-      rider names the price and drivers answer.
-    </p>
-    <div class="hero__actions">
-      <a class="btn btn--lime" href="/developers/keys">Get a sandbox key</a>
-      <a class="btn btn--ghost" href="/developers/quickstart">Book a first ride in 5 calls</a>
+  <div class="wrap hero__grid">
+    <div>
+      <span class="kicker" data-hero>A concept for developers in Nigeria</span>
+      <h1>
+        <span class="line" data-hero>Fair rides,</span>
+        <span class="line" data-hero>built into</span>
+        <span class="line" data-hero><span class="highlight">your app.</span></span>
+      </h1>
+      <p class="hero__lead" data-hero>
+        A public API idea for inDrive in Nigeria. Your users name their price,
+        drivers and couriers answer, and your app shows them the choice:
+        rides and parcel deliveries, priced in naira.
+      </p>
+      <div class="hero__actions" data-hero>
+        <a class="pill" href="/developers/keys">Get a sandbox key</a>
+        <a class="pill pill--ghost" href="/developers/quickstart">Book a first ride in 5 calls</a>
+      </div>
+      <ul class="hero__proof" data-hero>
+        <li>Naira in kobo</li>
+        <li>Signed webhooks</li>
+        <li>OpenAPI 3.1</li>
+        <li>No account needed</li>
+      </ul>
     </div>
-    <p class="faint" style="margin-top: var(--space-4); font-size: var(--text-sm);">
-      A sandbox only: every driver, courier, and naira here is simulated.
-    </p>
-  </div>
-  <div class="code" aria-label="Example: offer N1,800 for a ride">
-    <div class="code__tabs" role="tablist"><span class="code__tab" aria-selected="true">POST /rides</span></div>
-<pre>{
-  "estimate_id": "est_…",
-  "passenger": {
-    "name": "Adaeze Okafor",
-    "phone": "08031234567"
-  },
-  "requester": { "name": "Front desk" },
-  "offered_fare": 180000,
-  "idempotency_key": "…"
-}
 
-→ 202 Accepted
-{ "status": "REQUESTED",
-  "fare": { "recommended": 150000,
-            "offered": 180000,
-            "currency": "NGN" } }</pre>
+    <div class="hero__visual" data-hero-visual>
+      <figure class="hero__photo">
+        {{ photo(photos.hero, sizes="(max-width: 900px) 92vw, 40vw", eager=true, attrs='data-parallax') }}
+      </figure>
+
+      <svg class="hero__route" viewBox="0 0 300 220" fill="none" aria-hidden="true">
+        <path data-route d="M20 190 C 80 190, 70 120, 140 110 S 230 40, 280 30" stroke="#b4ed00" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="20" cy="190" r="10" fill="#16191c" stroke="#b4ed00" stroke-width="4"/>
+        <circle cx="280" cy="30" r="10" fill="#b4ed00" stroke="#16191c" stroke-width="4"/>
+      </svg>
+
+      <div class="float-chip float-chip--top" data-chip><i></i> 3 drivers responded</div>
+      <div class="float-chip float-chip--bottom" data-chip>ride.driver_assigned</div>
+
+      <div class="phone" data-phone aria-label="An illustration of a rider offering ₦1,800 and choosing a driver's counter-offer" role="img">
+        <div class="phone__screen">
+          <div class="phone__bar"><span></span></div>
+          <div class="phone__body">
+            <div class="phone__offer">
+              <span class="phone__label">Your offer</span>
+              <strong>₦1,800</strong>
+              <span class="phone__label">Recommended ₦1,500</span>
+            </div>
+            <span class="phone__label">Drivers' responses</span>
+            <div class="bid" data-bid>
+              <span class="bid__avatar">N</span>
+              <span class="bid__who"><strong>Ngozi E.</strong><span>Camry · 4 min · ★5.0</span></span>
+              <span class="bid__price">₦1,800</span>
+            </div>
+            <div class="bid" data-bid data-chosen>
+              <span class="bid__avatar">C</span>
+              <span class="bid__who"><strong>Chinedu O.</strong><span>Corolla · 2 min · ★4.9</span></span>
+              <span class="bid__price">₦2,050</span>
+            </div>
+            <div class="bid" data-bid>
+              <span class="bid__avatar">A</span>
+              <span class="bid__who"><strong>Aisha B.</strong><span>Kia Rio · 6 min · ★4.8</span></span>
+              <span class="bid__price">₦2,120</span>
+            </div>
+            <div class="phone__status" data-status>Waiting for drivers…</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="marquee" aria-hidden="true">
+  <div class="marquee__track">
+    {% for _ in range(2) %}
+    <span>Name your price</span><span>Drivers answer</span><span>Parcels to three addresses</span><span>Naira in kobo</span><span>Signed webhooks</span><span>Idempotent writes</span><span>Built for Nigeria</span>
+    {% endfor %}
+  </div>
+</div>
+
+<section class="section">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <span class="kicker">One API, two services</span>
+      <h2>Move people and parcels the inDrive way</h2>
+      <p>The same offer-and-counter model riders know from inDrive's app, made available to your product.</p>
+    </div>
+    <div class="services" data-stagger>
+      <article class="service">
+        {{ photo(photos.rides, sizes="(max-width: 900px) 92vw, 46vw", credit=false) }}
+        <div class="service__body">
+          <h3>Rides</h3>
+          <p>Book a ride for a guest, a member of staff, or a customer: now, at a fixed time, or on a date the guest picks.</p>
+          <ul><li>Economy</li><li>Comfort</li><li>Scheduled</li><li>Flexible date</li></ul>
+          <a class="arrow-link" href="/docs/rides">Explore the rides API</a>
+        </div>
+      </article>
+      <article class="service">
+        {{ photo(photos.delivery, sizes="(max-width: 900px) 92vw, 46vw", credit=false) }}
+        <div class="service__body">
+          <h3>Deliveries</h3>
+          <p>Send a parcel to up to three addresses with one courier, and follow every handoff from pickup to the recipient.</p>
+          <ul><li>Motorcycle</li><li>Car</li><li>Van</li><li>Up to 20 kg</li></ul>
+          <a class="arrow-link" href="/docs/deliveries">Explore the deliveries API</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section section--beige">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <span class="kicker">How the fare works</span>
+      <h2>The price is <span class="highlight">offered</span>, not dictated</h2>
+      <p>Most ride APIs return one price. Here, the requester proposes a fare and drivers accept it, counter it, or pass, so your users keep the choice inDrive gives them.</p>
+    </div>
+    <ol class="fare-steps" data-stagger>
+      <li class="fare-step">
+        <h3>A recommended minimum</h3>
+        <p>An estimate fixes the route and returns one recommended minimum fare.</p>
+        <span class="fare-step__amount">fare.recommended: 150000</span>
+      </li>
+      <li class="fare-step">
+        <h3>Your user's offer</h3>
+        <p>Create the ride with what your user wants to pay. It can't be below the minimum.</p>
+        <span class="fare-step__amount">offered_fare: 180000</span>
+      </li>
+      <li class="fare-step">
+        <h3>Drivers answer</h3>
+        <p>Each driver accepts or counters, with their price, rating, car, and arrival time.</p>
+        <span class="fare-step__amount">GET /rides/{id}/offers</span>
+      </li>
+      <li class="fare-step fare-step--accent">
+        <h3>Your user chooses</h3>
+        <p>Accept one response with a single request. The agreed price is locked in.</p>
+        <span class="fare-step__amount">PATCH accepted_offer_id</span>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="section dark">
+  <div class="wrap dx">
+    <div data-reveal>
+      <span class="kicker">For developers</span>
+      <h2 style="font-size: clamp(2rem, 4.2vw, 3.2rem);">Built like a real platform API</h2>
+      <p style="margin-top: var(--space-4); font-size: var(--text-md);">The conventions you'd expect from a production API, so the prototype teaches the right habits from the first request.</p>
+      <ul class="dx__list" data-stagger>
+        <li>{{ icon("shield") }}<div><strong>Idempotent writes</strong><span>Every write carries an idempotency key, so a retry on a slow network never books twice.</span></div></li>
+        <li>{{ icon("key") }}<div><strong>Signed webhooks</strong><span>HMAC-SHA256 signatures, retries with backoff, secret rotation, and replay.</span></div></li>
+        <li>{{ icon("doc") }}<div><strong>OpenAPI 3.1</strong><span>A machine-readable description the test suite checks against the running API.</span></div></li>
+        <li>{{ icon("sync") }}<div><strong>Conditional updates</strong><span>An etag on every resource and If-Match on updates, so two clients can't overwrite each other.</span></div></li>
+      </ul>
+      <div class="hero__actions">
+        <a class="pill" href="/developers/quickstart">Read the quickstart</a>
+        <a class="arrow-link" href="/docs">API reference</a>
+      </div>
+    </div>
+    <div class="code" data-reveal data-tabs id="home-code">
+      <div class="code__tabs" role="tablist">
+        <span class="code__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <button class="code__tab" role="tab" data-lang="curl">curl</button>
+        <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
+        <button class="code__tab" role="tab" data-lang="python">Python</button>
+      </div>
+<pre data-lang="curl"><span class="c-dim"># Offer ₦1,800 for a ride</span>
+curl -X POST {{ '{{BASE}}' }}/rides \
+  -H <span class="c-str">"Authorization: Bearer $INDRIVE_SANDBOX_KEY"</span> \
+  -d <span class="c-str">'{
+    "estimate_id": "est_…",
+    "passenger": {"name": "Adaeze Okafor",
+                  "phone": "08031234567"},
+    "requester": {"name": "Hotel front desk"},
+    "offered_fare": 180000
+  }'</span>
+
+<span class="c-dim"># 202 Accepted</span>
+{ <span class="c-key">"status"</span>: <span class="c-str">"REQUESTED"</span>,
+  <span class="c-key">"fare"</span>: { <span class="c-key">"recommended"</span>: <span class="c-num">150000</span>,
+            <span class="c-key">"offered"</span>: <span class="c-num">180000</span>,
+            <span class="c-key">"currency"</span>: <span class="c-str">"NGN"</span> } }</pre>
+<pre data-lang="js" hidden><span class="c-dim">// Offer ₦1,800 for a ride</span>
+const ride = await api(<span class="c-str">"POST"</span>, <span class="c-str">"/rides"</span>, {
+  estimate_id: estimate.id,
+  passenger: { name: <span class="c-str">"Adaeze Okafor"</span>, phone: <span class="c-str">"08031234567"</span> },
+  requester: { name: <span class="c-str">"Hotel front desk"</span> },
+  offered_fare: <span class="c-num">180000</span>,
+});
+
+<span class="c-dim">// …drivers respond; take the best one</span>
+const { offers } = await api(<span class="c-str">"GET"</span>, `/rides/${ride.id}/offers`);
+await api(<span class="c-str">"PATCH"</span>, `/rides/${ride.id}`, {
+  accepted_offer_id: offers[<span class="c-num">0</span>].id,
+});</pre>
+<pre data-lang="python" hidden><span class="c-dim"># Offer ₦1,800 for a ride</span>
+ride = api(<span class="c-str">"POST"</span>, <span class="c-str">"/rides"</span>, {
+    <span class="c-str">"estimate_id"</span>: estimate[<span class="c-str">"id"</span>],
+    <span class="c-str">"passenger"</span>: {<span class="c-str">"name"</span>: <span class="c-str">"Adaeze Okafor"</span>, <span class="c-str">"phone"</span>: <span class="c-str">"08031234567"</span>},
+    <span class="c-str">"requester"</span>: {<span class="c-str">"name"</span>: <span class="c-str">"Hotel front desk"</span>},
+    <span class="c-str">"offered_fare"</span>: <span class="c-num">180000</span>,
+})
+
+<span class="c-dim"># …drivers respond; take the best one</span>
+offers = api(<span class="c-str">"GET"</span>, f<span class="c-str">"/rides/{ride['id']}/offers"</span>)[<span class="c-str">"offers"</span>]
+api(<span class="c-str">"PATCH"</span>, f<span class="c-str">"/rides/{ride['id']}"</span>, {<span class="c-str">"accepted_offer_id"</span>: offers[<span class="c-num">0</span>][<span class="c-str">"id"</span>]})</pre>
+    </div>
+  </div>
+  <div class="wrap" style="margin-top: clamp(3rem, 6vw, 5rem);">
+    <div class="stats" data-stagger>
+      <div class="stat"><strong data-count="{{ operation_count }}">{{ operation_count }}</strong><span>API operations, each documented and tested</span></div>
+      <div class="stat"><strong data-count="{{ event_count }}">{{ event_count }}</strong><span>Webhook event types, from offer to delivery</span></div>
+      <div class="stat"><strong data-count="5">5</strong><span>Calls from a sandbox key to a booked ride</span></div>
+      <div class="stat"><strong data-count="0">0</strong><span>Real drivers dispatched. Everything here is simulated</span></div>
+    </div>
   </div>
 </section>
 
 <section class="section">
-  <p class="eyebrow">Why it is different</p>
-  <h2 class="display">The price is offered, not dictated</h2>
-  <p class="section__lead">
-    Most ride APIs return one price. inDrive's riders propose a fare and
-    drivers accept it, counter it, or pass. The API keeps that model, so your
-    users get the same choice inDrive's own app gives them.
-  </p>
-  <div class="features">
-    <div class="feature">
-      <h3>1 · A recommended minimum</h3>
-      <p>An estimate returns one recommended minimum fare for the route, in kobo.</p>
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <span class="kicker">What you could build</span>
+      <h2>Made for how Nigeria moves</h2>
+      <p>Businesses across Nigeria arrange rides and dispatch riders by phone every day. An API would let them build booking into the tools they already use.</p>
     </div>
-    <div class="feature">
-      <h3>2 · Your user's offer</h3>
-      <p>Create the ride with what your user wants to pay. It can't be below the minimum.</p>
+    <div class="tiles" data-stagger>
+      <figure class="tile">
+        {{ photo(photos.shop, sizes="(max-width: 600px) 92vw, (max-width: 1080px) 46vw, 23vw") }}
+        <figcaption><strong>Online stores</strong><span>Dispatch an order the moment it's paid for.</span></figcaption>
+      </figure>
+      <figure class="tile">
+        {{ photo(photos.parcels, sizes="(max-width: 600px) 92vw, (max-width: 1080px) 46vw, 23vw") }}
+        <figcaption><strong>Small businesses</strong><span>Send three parcels on one courier run.</span></figcaption>
+      </figure>
+      <figure class="tile">
+        {{ photo(photos.van, sizes="(max-width: 600px) 92vw, (max-width: 1080px) 46vw, 23vw") }}
+        <figcaption><strong>Hotels and offices</strong><span>Book a ride for a guest from the front desk.</span></figcaption>
+      </figure>
+      <figure class="tile">
+        {{ photo(photos.street, sizes="(max-width: 600px) 92vw, (max-width: 1080px) 46vw, 23vw") }}
+        <figcaption><strong>Logistics startups</strong><span>Track every handoff with webhooks.</span></figcaption>
+      </figure>
     </div>
-    <div class="feature">
-      <h3>3 · Drivers answer</h3>
-      <p>Each driver accepts or counters. Every response is a record with a price, rating, car, and ETA.</p>
+  </div>
+</section>
+
+<section class="section section--beige">
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <span class="kicker">The API reference</span>
+      <h2>Seven sections, one page each</h2>
+      <p>Every operation, its parameters, its responses, and the errors it can return, drawn from the OpenAPI document.</p>
     </div>
-    <div class="feature">
-      <h3>4 · Your user chooses</h3>
-      <p>Accept one response with a single <code class="mono">PATCH</code>, then follow the trip by webhook.</p>
+    <div class="api-grid" data-stagger>
+      {% for slug, name, blurb in api_sections %}
+      <a class="api-card" href="/docs/{{ slug }}">
+        {{ icon(slug) }}
+        <strong>{{ name }}</strong>
+        <span>{{ blurb }}</span>
+        <code>/docs/{{ slug }}</code>
+      </a>
+      {% endfor %}
     </div>
   </div>
 </section>
 
 <section class="section">
-  <p class="eyebrow">What you could build</p>
-  <h2 class="display">Made for how Nigeria moves</h2>
-  <div class="features">
-    <div class="feature">
-      <h3>Rides for staff and guests</h3>
-      <p>Hotels, hospitals, and offices book a ride for someone else. The requester and the passenger are separate people.</p>
+  <div class="wrap">
+    <div class="section-head section-head--center" data-reveal>
+      <span class="kicker">Questions</span>
+      <h2>Good to know</h2>
     </div>
-    <div class="feature">
-      <h3>Dispatch for online stores</h3>
-      <p>Send a parcel to up to three addresses with one courier, by motorcycle, car, or van, and track every handoff.</p>
-    </div>
-    <div class="feature">
-      <h3>Booked and flexible trips</h3>
-      <p>Book for now or a fixed time, or let the guest pick the time on a given date.</p>
-    </div>
-    <div class="feature">
-      <h3>Local by default</h3>
-      <p>Naira in kobo, Africa/Lagos time, and phone numbers written either <code class="mono">0803…</code> or <code class="mono">+234…</code>.</p>
+    <div class="faq" data-stagger>
+      <details>
+        <summary>Is this an inDrive product?</summary>
+        <p>No. It's a personal concept by an independent developer, showing how inDrive could offer a public API in Nigeria. It isn't affiliated with or endorsed by inDrive, and nothing here connects to inDrive.</p>
+      </details>
+      <details>
+        <summary>Will a real driver come if I book a ride?</summary>
+        <p>No. Every driver, courier, counter-offer, and trip is produced by a simulation. It behaves like the real thing so you can build against it, but nobody is ever dispatched.</p>
+      </details>
+      <details>
+        <summary>Does it cost anything, or take payments?</summary>
+        <p>No. Sandbox keys are free, need no account, and no card, bank, or wallet is ever involved.</p>
+      </details>
+      <details>
+        <summary>Why are prices integers like 150000?</summary>
+        <p>Prices are in kobo, the naira's minor unit, so ₦1,500 is 150000. Integers avoid rounding errors in every language.</p>
+      </details>
+      <details>
+        <summary>Can I enter phone numbers the local way?</summary>
+        <p>Yes. 0803 123 4567, 2348031234567, and +2348031234567 are all accepted and stored as +2348031234567. Numbers from outside Nigeria are refused.</p>
+      </details>
     </div>
   </div>
 </section>
 
-<section class="section">
-  <p class="eyebrow">Built like a real platform API</p>
-  <h2 class="display">The conventions you'd expect</h2>
-  <div class="features">
-    <div class="feature"><h3>Idempotent writes</h3><p>Every write carries an <code class="mono">idempotency_key</code>, so retrying on a slow network never books twice.</p></div>
-    <div class="feature"><h3>Signed webhooks</h3><p>HMAC-SHA256 signatures, retries with backoff, secret rotation, and replay of failed deliveries.</p></div>
-    <div class="feature"><h3>OpenAPI 3.1</h3><p>A machine-readable <a href="/openapi.json">description</a> that the test suite checks against the running API.</p></div>
-    <div class="feature"><h3>Conditional updates</h3><p>An <code class="mono">etag</code> on each resource and <code class="mono">If-Match</code> on updates, so two clients can't overwrite each other.</p></div>
+<section class="section--tight">
+  <div class="wrap">
+    <div class="cta" data-reveal>
+      <span class="cta__ring" aria-hidden="true"></span>
+      <div>
+        <h2>Get a sandbox key in thirty seconds</h2>
+        <p>No account, no card. Name your app, confirm you understand it's a concept, and start building.</p>
+      </div>
+      <div class="cta__actions">
+        <a class="pill pill--dark" href="/developers/keys">Get a sandbox key</a>
+        <a class="pill pill--ghost" href="/developers/quickstart">Quickstart</a>
+      </div>
+    </div>
   </div>
 </section>
+<div style="height: clamp(3rem, 6vw, 5rem);"></div>
 {% endblock %}

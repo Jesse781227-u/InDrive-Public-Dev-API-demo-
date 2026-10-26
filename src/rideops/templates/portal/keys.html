@@ -1,39 +1,44 @@
 {% extends "portal/base.html" %}
+{% from "portal/_macros.html" import icon %}
 {% block content %}
-<div class="grid grid--split" style="align-items: start;">
-  <section>
-    <p class="eyebrow">Sandbox</p>
-    <h1 class="display">Get a sandbox key</h1>
-    <p class="section__lead" style="margin-top: var(--space-3);">
+<section class="page-hero">
+  <div class="wrap">
+    <span class="kicker" data-hero>Sandbox</span>
+    <h1 data-hero>Get a sandbox key</h1>
+    <p data-hero>
       A sandbox key works straight away. It reaches only the simulation,
       lasts 30 days, and can create rides, deliveries, and webhooks. You
       don't need an account.
     </p>
+  </div>
+  <svg class="page-hero__art" viewBox="0 0 240 240" fill="none" aria-hidden="true">
+    <circle cx="86" cy="150" r="46" stroke="#b4ed00" stroke-width="10"/>
+    <path d="m118 118 80-80M170 66l20 20M150 86l20 20" stroke="#b4ed00" stroke-width="10" stroke-linecap="round"/>
+  </svg>
+</section>
 
-    <form class="card" id="key-form" novalidate>
-      <div class="card__body stack">
+<div class="page-body">
+  <div class="wrap side-layout">
+    <section data-reveal>
+      <form class="form-card stack" id="key-form" novalidate>
         <div class="field">
           <label class="field__label" for="app-name">Your app's name</label>
-          <input class="input" id="app-name" name="app-name" maxlength="80" required placeholder="e.g. Lekki Stays front desk">
+          <input class="input" id="app-name" name="app-name" maxlength="80" required placeholder="e.g. Hotel front desk">
           <p class="field__hint">Shown back to you, so you can tell your keys apart.</p>
         </div>
-        <label class="row" style="align-items: flex-start; gap: var(--space-3);">
-          <input type="checkbox" id="acknowledge" name="acknowledge" required style="margin-top: 0.3rem;">
+        <label class="check">
+          <input type="checkbox" id="acknowledge" name="acknowledge" required>
           <span>I understand that this is a personal concept project, not an inDrive service, and that every ride and driver in it is simulated.</span>
         </label>
         <p class="notice notice--error" id="key-error" role="alert" hidden></p>
-      </div>
-      <div class="card__footer">
-        <button class="btn" type="submit">Create key</button>
-      </div>
-    </form>
+        <div><button class="pill" type="submit">Create key</button></div>
+      </form>
 
-    <div class="card" id="key-result" tabindex="-1" hidden>
-      <div class="card__header"><h2 class="display" style="font-size: var(--text-md);">Your key</h2></div>
-      <div class="card__body stack">
+      <div class="form-card stack" id="key-result" tabindex="-1" hidden>
+        <h2 style="font-size: 1.6rem;">Your key is ready</h2>
         <p class="notice notice--good">This is the only time the key is shown. Copy it now.</p>
         <div class="code"><pre id="key-value" class="key-result"></pre></div>
-        <div class="row"><button class="btn btn--sm" type="button" data-copy="key-value">Copy key</button></div>
+        <div><button class="pill pill--sm pill--dark" type="button" data-copy="key-value">Copy key</button></div>
         <dl class="pairs">
           <dt>Application</dt><dd class="mono" id="key-app"></dd>
           <dt>Expires</dt><dd id="key-expires"></dd>
@@ -42,24 +47,24 @@
         <p>Set it in your shell, then follow the <a href="/developers/quickstart">quickstart</a>:</p>
         <div class="code"><pre id="key-export"></pre></div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <aside class="card">
-    <div class="card__header"><h2 class="display" style="font-size: var(--text-md);">What a key can do</h2></div>
-    <div class="card__body">
-      <ul class="stack stack--tight" style="padding-left: 1.1rem; margin: 0;">
-        <li>List ride and delivery products</li>
-        <li>Get estimates and delivery quotes</li>
-        <li>Create, offer on, accept, and cancel rides</li>
-        <li>Create and track deliveries to up to three addresses</li>
-        <li>Read the event feed and register signed webhooks</li>
-      </ul>
-      <p class="faint" style="margin-top: var(--space-4); font-size: var(--text-sm);">
-        Up to 5 keys an hour from one address. Keys are stored only as a
-        salted hash.
-      </p>
-    </div>
-  </aside>
+    <aside class="sticky" data-reveal>
+      <div class="panel">
+        <h2>What a key can do</h2>
+        <ul>
+          <li>List ride and delivery products</li>
+          <li>Get estimates and delivery quotes</li>
+          <li>Create, offer on, accept, and cancel rides</li>
+          <li>Create and track deliveries to up to three addresses</li>
+          <li>Read the event feed and register signed webhooks</li>
+        </ul>
+      </div>
+      <div class="panel" style="margin-top: var(--space-4);">
+        <h2>Limits</h2>
+        <p style="font-size: var(--text-sm); color: var(--charcoal-soft);">Up to 5 keys an hour from one address. A key is stored only as a salted hash, so it can't be shown again.</p>
+      </div>
+    </aside>
+  </div>
 </div>
 {% endblock %}

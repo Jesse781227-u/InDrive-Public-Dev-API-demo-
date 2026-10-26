@@ -186,7 +186,7 @@ Delivery products use `service_type: "delivery"` and `capabilities.package_const
   "booking_mode": "flexible_date",
   "booked_local_date": "2026-11-10",
   "timezone": "Africa/Lagos",
-  "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
+  "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Office reception"},
   "dropoff": {"latitude": 6.4253, "longitude": 3.4268},
   "stops": []
 }

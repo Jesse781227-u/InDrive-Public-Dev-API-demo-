@@ -104,20 +104,20 @@
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
-  // Sample routes in the cities inDrive serves in Nigeria: [lat, lng, address].
+  // Sample routes in Nigeria: [lat, lng, address].
   var ROUTES = [
-    { label: "Lagos - Ikeja to Victoria Island",
-      pickup: [6.6142, 3.3581, "Ikeja City Mall, Obafemi Awolowo Way, Ikeja"],
-      dropoff: [6.4253, 3.4268, "Eko Hotel, Adetokunbo Ademola Street, Victoria Island"] },
-    { label: "Lagos - Lekki Phase 1 to Yaba",
-      pickup: [6.4474, 3.4723, "Admiralty Way, Lekki Phase 1"],
-      dropoff: [6.5158, 3.3896, "University of Lagos, Akoka, Yaba"] },
-    { label: "Abuja - Wuse 2 to the airport",
-      pickup: [9.0765, 7.4795, "Aminu Kano Crescent, Wuse 2"],
-      dropoff: [9.0068, 7.2632, "Nnamdi Azikiwe International Airport"] },
-    { label: "Port Harcourt - GRA to Trans Amadi",
-      pickup: [4.8156, 7.0087, "Tombia Street, GRA Phase 2"],
-      dropoff: [4.8125, 7.0450, "Trans Amadi Industrial Layout"] }
+    { label: "Short trip - office to hotel",
+      pickup: [6.6142, 3.3581, "Office reception"],
+      dropoff: [6.4253, 3.4268, "Hotel lobby"] },
+    { label: "Across town - home to campus",
+      pickup: [6.4474, 3.4723, "Home, main gate"],
+      dropoff: [6.5158, 3.3896, "University main gate"] },
+    { label: "Airport run",
+      pickup: [9.0765, 7.4795, "Hotel lobby"],
+      dropoff: [9.0068, 7.2632, "Airport departures"] },
+    { label: "Business district - market to office",
+      pickup: [4.8156, 7.0087, "Market entrance"],
+      dropoff: [4.8125, 7.0450, "Office park, block C"] }
   ];
 
   function money(minor, currency) {
@@ -398,10 +398,10 @@
     });
     var pickupLat = input("pickup-lat", "Latitude", "6.6142", String(first.pickup[0]));
     var pickupLng = input("pickup-lng", "Longitude", "3.3581", String(first.pickup[1]));
-    var pickupAddress = input("pickup-address", "Pickup address", "Ikeja City Mall, Lagos", first.pickup[2]);
+    var pickupAddress = input("pickup-address", "Pickup address", "Office reception", first.pickup[2]);
     var dropoffLat = input("dropoff-lat", "Latitude", "6.4253", String(first.dropoff[0]));
     var dropoffLng = input("dropoff-lng", "Longitude", "3.4268", String(first.dropoff[1]));
-    var dropoffAddress = input("dropoff-address", "Drop-off address", "Eko Hotel, Victoria Island", first.dropoff[2]);
+    var dropoffAddress = input("dropoff-address", "Drop-off address", "Hotel lobby", first.dropoff[2]);
     routeSelect.addEventListener("change", function () {
       var route = ROUTES[Number(routeSelect.value)];
       pickupLat.value = route.pickup[0]; pickupLng.value = route.pickup[1]; pickupAddress.value = route.pickup[2];
@@ -494,7 +494,7 @@
           el("div", { class: "field" }, [
             el("label", { class: "field__label", for: "route", text: "Sample route" }),
             routeSelect,
-            el("p", { class: "field__hint", text: "Fills in a real route in Lagos, Abuja, or Port Harcourt. Edit the points to try your own." })
+            el("p", { class: "field__hint", text: "Fills in a sample route in Nigeria. Edit the points to try your own." })
           ]),
           el("div", { class: "field-grid field-grid--pair" }, [
             el("div", { class: "field" }, [el("span", { class: "field__label", text: "Pickup" }), pickupLat, pickupLng, pickupAddress]),
