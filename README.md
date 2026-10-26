@@ -198,6 +198,17 @@ Regenerate it after changing the API:
 python scripts\build_openapi.py
 ```
 
+## See it in one command
+
+```powershell
+python -m pip install -e .
+python scripts\preview.py
+```
+
+Then open **http://localhost:5055/**. The preview needs no PostgreSQL or
+Redis: it keeps its data in `preview.db`, and the simulated drivers respond
+on their own. Add `--reset` to start from an empty database.
+
 ## Running it
 
 Requires Python 3.11 or later, PostgreSQL 15+, and Redis.

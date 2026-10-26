@@ -1,0 +1,83 @@
+"""Run the whole site locally with nothing to install but the Python packages.
+
+    python scripts/preview.py
+
+Then open http://localhost:5055/. The preview keeps its data in a SQLite file
+next to this script's project (preview.db, ignored by git), stands in for
+Redis in memory, and runs the simulation's worker in the same process, so
+drivers respond without a second shell. It is for looking at the product,
+not for deploying it: a deployment uses PostgreSQL, Redis, and a separate
+worker, as the README describes.
+"""
+
+import argparse
+import base64
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from rideops import create_app  # noqa: E402
+from rideops.worker import process_one  # noqa: E402
+
+
+class MemoryRedis:
+    """Enough of Redis for the rate limits and the readiness check."""
+
+    def __init__(self):
+        self.counters = {}
+
+    def eval(self, _script, _key_count, key):
+        self.counters[key] = self.counters.get(key, 0) + 1
+        return self.counters[key]
+
+    def ttl(self, _key):
+        return 3600
+
+    def ping(self):
+        return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=5055)
+    parser.add_argument("--reset", action="store_true", help="start from an empty database")
+    args = parser.parse_args()
+
+    database = ROOT / "preview.db"
+    if args.reset and database.exists():
+        database.unlink()
+
+    app = create_app(
+        {
+            "DATABASE_URL": f"sqlite+pysqlite:///{database}",
+            "REDIS_CLIENT": MemoryRedis(),
+            "AUTO_CREATE_SCHEMA": True,
+            "CREDENTIAL_PEPPER": "local-preview-pepper",
+            "GUEST_TOKEN_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"g" * 32).decode(),
+            "WEBHOOK_SECRET_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"w" * 32).decode(),
+            "METRICS_TOKEN": "local-preview",
+        }
+    )
+
+    def work():
+        engine = app.extensions["database_engine"]
+        while True:
+            with app.app_context():
+                try:
+                    if not process_one(engine):
+                        time.sleep(1)
+                except Exception:
+                    app.logger.exception("The preview worker failed a step")
+                    time.sleep(2)
+
+    threading.Thread(target=work, daemon=True).start()
+    print(f"\n  inDrive Open API Nigeria (personal concept) is running at http://localhost:{args.port}/\n")
+    app.run(port=args.port, use_reloader=False, threaded=True)
+
+
+if __name__ == "__main__":
+    main()
