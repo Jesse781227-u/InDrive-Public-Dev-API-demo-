@@ -58,8 +58,18 @@ sections for emphasis, a repeated call to action, and a dense dark footer.
   plays a live negotiation on a phone, sections rise into view, the numbers
   count up, and the photograph drifts. Everything is visible without the
   script, and nothing moves for a reader who asks for reduced motion.
-- **Photographs** are by Nigerian photographers, free under the Unsplash
-  License, served by Unsplash and credited on the image and on `/about`.
+- **Photographs** are free under the Unsplash License, each chosen to show
+  what it stands for, served by Unsplash and credited on the image and on
+  `/about`.
+- **The hero** shows the API inside another business's app: a made-up
+  hotel, The Palmview, books an airport pickup for a guest. The front desk
+  offers a fare, drivers accept or counter, a driver is chosen, waits at
+  Arrivals, drives the guest to the hotel, and the ride completes. Beside the
+  phone, the call or webhook behind each step is shown.
+- **Horizontal panels.** Two sections (the airport pickup step by step, and
+  the use cases) move sideways as the page scrolls down, held in the middle
+  of the screen below the header, never pinned to the top. On a phone, other
+  card grids become rows to swipe through instead of long stacks.
 - **Illustrations and icons** were drawn for this project. inDrive's logo is
   used, as a deliberate choice for the concept; inDrive's own photographs and
   illustrations are not.

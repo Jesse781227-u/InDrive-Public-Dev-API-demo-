@@ -99,8 +99,8 @@ class FareEstimate:
     """The recommended minimum bidding fare for a route.
 
     inDrive's fare model is peer to peer: the platform publishes a recommended
-    minimum fare and the rider proposes what to pay. There is no fixed price
-    and therefore no price range - the rider may offer the recommended
+    minimum fare and the passenger proposes what to pay. There is no fixed price
+    and therefore no price range - the passenger may offer the recommended
     amount or more.
     """
 
@@ -112,9 +112,9 @@ class FareEstimate:
 
 @dataclass(frozen=True)
 class DriverOffer:
-    """A driver's response to a rider's fare offer.
+    """A driver's response to a passenger's fare offer.
 
-    A driver may accept the rider's fare, propose a different one, or
+    A driver may accept the passenger's fare, propose a different one, or
     decline. A proposal is a distinct priced response from a distinct driver,
     so it is carried as its own record.
     """

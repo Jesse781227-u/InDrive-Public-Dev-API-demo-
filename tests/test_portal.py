@@ -308,3 +308,20 @@ class CopyTests(PortalTestCase):
 
         for item in PHOTOS.values():
             self.assertIn(item["by"], about)
+
+
+class WordingTests(PortalTestCase):
+    """inDrive's words: a passenger offers a fare; drivers accept or counter."""
+
+    def test_no_page_calls_the_passenger_a_rider(self):
+        for path in PORTAL_PAGES + ("/static/console.js",):
+            with self.subTest(path=path):
+                text = self.client.get(path).get_data(as_text=True)
+                self.assertIsNone(re.search(r"riders?|drivers answer", text, re.I), path)
+
+    def test_the_home_page_shows_the_api_inside_a_partner_app(self):
+        body = self.client.get("/").get_data(as_text=True)
+        self.assertIn("The Palmview Hotel", body)
+        self.assertIn("Murtala Muhammed International Airport", body)
+        for event in ("ride.requested", "ride.countered", "ride.driver_assigned", "ride.trip_started", "ride.completed"):
+            self.assertIn(event, body + self.client.get("/static/portal.js").get_data(as_text=True))

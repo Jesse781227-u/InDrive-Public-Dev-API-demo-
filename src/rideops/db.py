@@ -362,9 +362,9 @@ class Driver(Base):
 
 
 class RideOffer(Base):
-    """A driver's response to a rider's fare offer.
+    """A driver's response to a passenger's fare offer.
 
-    inDrive's fare model is peer to peer: the rider proposes a fare and
+    inDrive's fare model is peer to peer: the passenger proposes a fare and
     drivers accept it, counter it, or decline. A counter-offer is a distinct
     priced response from a distinct driver, so it is a first-class record
     rather than a field on the ride.

@@ -11,6 +11,7 @@
   var each = function (selector, fn, scope) {
     Array.prototype.forEach.call((scope || document).querySelectorAll(selector), fn);
   };
+  var list = function (nodes) { return Array.prototype.slice.call(nodes); };
 
   function remember(name, value) {
     try { window.localStorage.setItem("portal:" + name, value); } catch (error) { /* storage is optional */ }
@@ -181,17 +182,231 @@
       });
   }
 
+  // ------------------------------------------------------------ the hotel-app demo
+
+  // A hotel's own app books an airport pickup through the API. Each step
+  // shows what the front desk sees, and the call or webhook behind it.
+  var prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  each("[data-demo]", function (demo) {
+    var screens = list(demo.querySelectorAll("[data-screen]"));
+    var dots = list(demo.querySelectorAll("[data-demo-steps] button"));
+    var call = demo.querySelector("[data-demo-call]");
+    var hook = demo.querySelector("[data-demo-hook]");
+    var chip = demo.querySelector("[data-demo-event]");
+    var caption = demo.querySelector("[data-demo-caption]");
+    var toggle = demo.querySelector("[data-demo-toggle]");
+    var offers = list(demo.querySelectorAll("[data-offer]"));
+    var chosen = demo.querySelector("[data-chosen]");
+    var car = demo.querySelector("[data-car]");
+    var trip = demo.querySelector("[data-trip]");
+    var eta = demo.querySelector("[data-eta]");
+
+    var STEPS = [
+      { call: "POST /rides", hook: "→ ride.requested", ms: 4200,
+        caption: "1 of 6 · The front desk books an airport pickup and offers ₦14,000." },
+      { call: "GET /rides/{id}/offers", hook: "→ ride.countered", ms: 5600,
+        caption: "2 of 6 · One driver accepts ₦14,000. Two make counter-offers." },
+      { call: "PATCH /rides/{id}", hook: "→ ride.driver_assigned", ms: 3800,
+        caption: "3 of 6 · The front desk chooses Ngozi. The fare is fixed at ₦14,000." },
+      { call: "GET /rides/{id}/driver", hook: "→ ride.driver_arrived", ms: 3400,
+        caption: "4 of 6 · Ngozi is waiting at Arrivals for the guest." },
+      { call: "GET /rides/{id}/location", hook: "→ ride.trip_started", ms: 5000,
+        caption: "5 of 6 · The guest is in the car, on the way to the hotel." },
+      { call: "GET /rides/{id}", hook: "→ ride.completed", ms: 4600,
+        caption: "6 of 6 · The guest arrives. ₦14,000 is billed to Room 214." }
+    ];
+
+    var current = 0;
+    var playing = false;
+    var timers = [];
+    var frame = null;
+
+    function later(fn, ms) { timers.push(window.setTimeout(fn, ms)); }
+
+    function stop() {
+      timers.forEach(window.clearTimeout);
+      timers = [];
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = null;
+    }
+
+    function press(screen) {
+      var button = screen.querySelector("[data-press]");
+      if (!button) return;
+      button.classList.add("is-pressed");
+      later(function () { button.classList.remove("is-pressed"); }, 260);
+    }
+
+    function driveCar(duration) {
+      if (!car || !trip) return;
+      var length = trip.getTotalLength();
+      var started = null;
+      function step(now) {
+        if (started === null) started = now;
+        var t = Math.min(1, (now - started) / duration);
+        var eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        var point = trip.getPointAtLength(eased * length);
+        car.setAttribute("transform", "translate(" + point.x + " " + point.y + ")");
+        if (eta) eta.textContent = t >= 1 ? "Arriving now" : "Arriving in " + Math.max(1, Math.round(34 * (1 - eased))) + " min";
+        if (t < 1) frame = window.requestAnimationFrame(step);
+      }
+      frame = window.requestAnimationFrame(step);
+    }
+
+    function show(index) {
+      stop();
+      current = (index + STEPS.length) % STEPS.length;
+      var step = STEPS[current];
+      screens.forEach(function (screen, i) { screen.classList.toggle("is-active", i === current); });
+      dots.forEach(function (dot, i) {
+        if (i === current) dot.setAttribute("aria-current", "step");
+        else dot.removeAttribute("aria-current");
+      });
+      call.textContent = step.call;
+      hook.textContent = step.hook;
+      caption.textContent = step.caption;
+      chip.classList.add("is-bump");
+      later(function () { chip.classList.remove("is-bump"); }, 300);
+
+      var screen = screens[current];
+      if (current === 0) {
+        later(function () { press(screen); }, 2900);
+      }
+      if (current === 1) {
+        offers.forEach(function (offer) { offer.classList.remove("is-in", "is-chosen"); });
+        offers.forEach(function (offer, i) { later(function () { offer.classList.add("is-in"); }, 500 + i * 800); });
+        later(function () { chosen.classList.add("is-chosen"); }, 3400);
+        later(function () { press(screen); }, 4500);
+      }
+      if (current === 4) {
+        if (car && trip) {
+          var start = trip.getPointAtLength(0);
+          car.setAttribute("transform", "translate(" + start.x + " " + start.y + ")");
+        }
+        later(function () { driveCar(step.ms - 900); }, 300);
+      }
+      if (playing) later(function () { show(current + 1); }, step.ms);
+    }
+
+    function setPlaying(value) {
+      playing = value;
+      toggle.textContent = playing ? "Pause" : "Play";
+      toggle.setAttribute("aria-pressed", playing ? "false" : "true");
+      show(current);
+    }
+
+    dots.forEach(function (dot, i) {
+      dot.addEventListener("click", function () { show(i); });
+    });
+    toggle.hidden = false;
+    toggle.addEventListener("click", function () { setPlaying(!playing); });
+
+    if (prefersReduced) {
+      // Everything is shown at once, and the reader steps through by hand.
+      offers.forEach(function (offer) { offer.classList.add("is-in"); });
+      setPlaying(false);
+      return;
+    }
+
+    demo.classList.add("is-live");
+    // The demo plays while it can be seen, and waits while it can't.
+    var started = false;
+    var visible = false;
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        var now = entry.isIntersecting;
+        if (now === visible) return;
+        visible = now;
+        if (visible && !started) {
+          started = true;
+          setPlaying(true);
+        } else if (!visible && playing) {
+          stop();
+        } else if (visible && playing) {
+          show(current);
+        }
+      });
+    }, { threshold: 0.35 });
+    observer.observe(demo);
+  });
+
+  // ------------------------------------------------------------ horizontal panels
+
+  // As the page scrolls down, the row moves sideways. While it moves, it is
+  // held in the vertical middle of the screen, never at the top. If the panel
+  // is taller than the screen, or the reader prefers reduced motion, it stays
+  // an ordinary row to swipe or scroll sideways.
+  each("[data-hscroll]", function (section) {
+    var pin = section.querySelector(".hscroll__pin");
+    var viewport = section.querySelector(".hscroll__viewport");
+    var track = section.querySelector(".hscroll__track");
+    var bar = section.querySelector(".hscroll__progress span");
+    var distance = 0;
+    var top = 0;
+    var ticking = false;
+
+    function measure() {
+      section.classList.remove("is-pinned");
+      section.style.height = "";
+      pin.style.top = "";
+      track.style.transform = "";
+      if (prefersReduced) return;
+      // The panel is centred in the space below the sticky site header.
+      var header = document.getElementById("site-header");
+      var headerHeight = header ? header.offsetHeight : 0;
+      var pinHeight = pin.offsetHeight;
+      var room = window.innerHeight - headerHeight;
+      distance = track.scrollWidth - viewport.clientWidth;
+      if (distance < 40 || pinHeight > room) return;
+      viewport.scrollLeft = 0;
+      top = headerHeight + (room - pinHeight) / 2;
+      section.classList.add("is-pinned");
+      pin.style.top = top + "px";
+      section.style.height = pinHeight + distance + "px";
+      update();
+    }
+
+    function update() {
+      ticking = false;
+      if (!section.classList.contains("is-pinned")) return;
+      var rect = section.getBoundingClientRect();
+      var progress = Math.min(1, Math.max(0, (top - rect.top) / distance));
+      track.style.transform = "translate3d(" + (-progress * distance) + "px, 0, 0)";
+      if (bar) bar.style.transform = "scaleX(" + progress + ")";
+    }
+
+    window.addEventListener("scroll", function () {
+      if (!ticking) {
+        ticking = true;
+        window.requestAnimationFrame(update);
+      }
+    }, { passive: true });
+    window.addEventListener("resize", measure);
+    window.addEventListener("load", measure);
+
+    // Tabbing to a panel that is off to the side scrolls the page to it.
+    track.addEventListener("focusin", function (event) {
+      if (!section.classList.contains("is-pinned")) return;
+      var card = event.target.closest(".hscroll__track > *");
+      if (!card) return;
+      var wanted = Math.min(1, Math.max(0, (card.offsetLeft - viewport.clientWidth / 2 + card.offsetWidth / 2) / distance));
+      var sectionTop = section.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top: sectionTop - top + wanted * distance, behavior: "auto" });
+    });
+
+    measure();
+  });
+
   // ------------------------------------------------------------ motion
 
   var EASE = [0.22, 1, 0.36, 1];
-  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var motion = !reduced && window.Motion && window.Motion.animate ? window.Motion : null;
+  var motion = !prefersReduced && window.Motion && window.Motion.animate ? window.Motion : null;
 
   if (!motion) return;
 
   var inView = motion.inView;
   var stagger = motion.stagger;
-  var list = function (nodes) { return Array.prototype.slice.call(nodes); };
 
   // Motion takes elements, arrays, or a NodeList. Whatever happens to an
   // animation, its elements end up visible: a failed animation must never
@@ -235,42 +450,6 @@
     path.getBoundingClientRect();
     path.style.transition = "stroke-dashoffset 1.8s cubic-bezier(0.22, 1, 0.36, 1) 0.6s";
     path.style.strokeDashoffset = 0;
-  });
-
-  // The phone plays a negotiation on a loop: the offer goes out, three
-  // drivers answer one after another, and the rider picks one. It is driven
-  // by classes and CSS transitions, so it runs the same everywhere.
-  each("[data-phone]", function (phone) {
-    var bids = list(phone.querySelectorAll("[data-bid]"));
-    var chosen = phone.querySelector("[data-chosen]");
-    var status = phone.querySelector("[data-status]");
-    var steps = ["Waiting for drivers…", "3 drivers responded", "Chinedu O. is on the way · ₦2,050"];
-    var timers = [];
-
-    function later(fn, ms) { timers.push(window.setTimeout(fn, ms)); }
-
-    function play() {
-      timers.forEach(window.clearTimeout);
-      timers = [];
-      phone.classList.add("is-playing");
-      bids.forEach(function (bid) { bid.classList.remove("is-in", "is-chosen"); });
-      status.textContent = steps[0];
-      bids.forEach(function (bid, index) { later(function () { bid.classList.add("is-in"); }, 900 + index * 700); });
-      later(function () { status.textContent = steps[1]; }, 3000);
-      later(function () {
-        chosen.classList.add("is-chosen");
-        status.textContent = steps[2];
-      }, 4400);
-    }
-
-    inView(phone, function () {
-      play();
-      var loop = window.setInterval(play, 9000);
-      return function () {
-        window.clearInterval(loop);
-        timers.forEach(window.clearTimeout);
-      };
-    });
   });
 
   // Sections rise into view as they are reached; groups arrive in sequence.

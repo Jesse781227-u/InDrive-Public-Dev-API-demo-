@@ -18,57 +18,63 @@ from rideops.sandbox import issue_sandbox_key
 
 portal = Blueprint("portal", __name__)
 
-#: Photographs from Nigerian photographers, free under the Unsplash License.
-#: They are served by Unsplash, as its guidelines ask, and credited where
-#: they appear and on /about.
+#: Photographs free under the Unsplash License, each chosen to show what it
+#: stands for. They are served by Unsplash, as its guidelines ask, and
+#: credited where they appear and on /about.
 PHOTOS = {
-    "hero": {
-        "id": "1618434772352-4e2ac5d9d0a4",
-        "alt": "A man with a backpack standing beside a yellow car",
-        "by": "Ayoola Salako",
-        "page": "https://unsplash.com/photos/l62A4-H566Y",
+    "airport": {
+        "id": "1646300863564-e3999d45d113",
+        "alt": "A traveller with two suitcases at an airport",
+        "by": "Kagou Dicko",
+        "page": "https://unsplash.com/photos/_LBkpOjQ1eU",
     },
-    "rides": {
-        "id": "1618434772075-47936b9f2840",
-        "alt": "A man in a red jacket beside a yellow car",
-        "by": "Ayoola Salako",
-        "page": "https://unsplash.com/photos/xBzQWdpfDEU",
+    "passenger": {
+        "id": "1536139414673-1b479272ea38",
+        "alt": "A smiling passenger sitting in a car",
+        "by": "Joshua Oluwagbemiga",
+        "page": "https://unsplash.com/photos/xpTsS9PJMXQ",
     },
-    "delivery": {
-        "id": "1542990725-319ce3f87c0c",
-        "alt": "A man riding a motorcycle",
-        "by": "Adeboro Odunlami",
-        "page": "https://unsplash.com/photos/-gcjqiwbZdM",
+    "driver": {
+        "id": "1562101074-ddc04071bdc8",
+        "alt": "A smiling driver at the wheel of a car",
+        "by": "Qim Manifester",
+        "page": "https://unsplash.com/photos/r3ASCx8xuso",
+    },
+    "courier": {
+        "id": "1659484789150-7d9e164cf8a7",
+        "alt": "A dispatch rider with a delivery box on a motorcycle",
+        "by": "Habila Mazawaje",
+        "page": "https://unsplash.com/photos/079sJy679Zw",
+    },
+    "hotel": {
+        "id": "1758193783649-13371d7fb8dd",
+        "alt": "A hotel lobby with a reception desk",
+        "by": "Aalo Lens",
+        "page": "https://unsplash.com/photos/Accg0bUgp7k",
+    },
+    "store": {
+        "id": "1705579609365-5e0b857bd038",
+        "alt": "A seller checking a packaged order",
+        "by": "ThisisEngineering",
+        "page": "https://unsplash.com/photos/-NWgJiCkO5U",
+    },
+    "restaurant": {
+        "id": "1687422808248-f807f4ea2a2e",
+        "alt": "A cook in an apron taking an order on his phone",
+        "by": "Ali Mkumbwa",
+        "page": "https://unsplash.com/photos/uk3ey_vhDKA",
     },
     "shop": {
-        "id": "1660583165282-546329047b15",
-        "alt": "People standing outside a shop",
-        "by": "Fahd Aminu",
-        "page": "https://unsplash.com/photos/qbRxe2XYx3k",
+        "id": "1687422808311-a776f467a468",
+        "alt": "A shopkeeper at the counter of her shop",
+        "by": "Ali Mkumbwa",
+        "page": "https://unsplash.com/photos/EOkN2pRjFsg",
     },
     "parcels": {
-        "id": "1579998120084-16688be7b6d1",
-        "alt": "A woman standing beside cardboard boxes",
-        "by": "Mary",
-        "page": "https://unsplash.com/photos/gIAQHllMI2k",
-    },
-    "street": {
-        "id": "1697578878473-230ac9f2fc5b",
-        "alt": "A person riding a motorcycle down a street",
-        "by": "Francis Tokede",
-        "page": "https://unsplash.com/photos/Y7bSUin_bWo",
-    },
-    "van": {
-        "id": "1636063448667-a42a681a7847",
-        "alt": "A man driving a yellow van down a street",
-        "by": "Ben Iwara",
-        "page": "https://unsplash.com/photos/FHo82ziqAaQ",
-    },
-    "city": {
-        "id": "1654762550505-7c58277e0fac",
-        "alt": "People riding bikes down a street",
-        "by": "Francis Tokede",
-        "page": "https://unsplash.com/photos/G1c8iGBCC4g",
+        "id": "1781276532606-12957bd9a930",
+        "alt": "A courier on a scooter carrying parcels",
+        "by": "Sushanta Rokka",
+        "page": "https://unsplash.com/photos/8KeNG7-kqtU",
     },
 }
 

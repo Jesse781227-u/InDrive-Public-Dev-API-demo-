@@ -60,6 +60,8 @@ def main():
             "GUEST_TOKEN_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"g" * 32).decode(),
             "WEBHOOK_SECRET_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"w" * 32).decode(),
             "METRICS_TOKEN": "local-preview",
+            # Page edits show up on the next reload, without a restart.
+            "TEMPLATES_AUTO_RELOAD": True,
         }
     )
 

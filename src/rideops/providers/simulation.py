@@ -46,7 +46,7 @@ from rideops.providers.base import (
 #: Simulated drivers. The roster is fixed so that a demo reads consistently;
 #: the individual responses still vary by ride, because the pricing is
 #: negotiated per ride.
-#: The names and the cars are the ones a rider in Nigeria would meet.
+#: The names and the cars are the ones a passenger in Nigeria would meet.
 DRIVER_ROSTER: tuple[tuple[str, float, str, str], ...] = (
     ("Chinedu O.", 4.9, "Toyota Corolla", "economy"),
     ("Aisha B.", 4.8, "Kia Rio", "economy"),

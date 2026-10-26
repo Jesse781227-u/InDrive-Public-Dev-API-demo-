@@ -2202,7 +2202,7 @@ def update_ride(ride_id: str):
 @api.get("/rides/<string:ride_id>/offers")
 @require_scope("rides:read")
 def list_ride_offers(ride_id: str):
-    """List the drivers' responses to the rider's fare offer."""
+    """List the drivers' responses to the passenger's fare offer."""
     principal = g.principal
     with Session(current_app.extensions["database_engine"]) as session:
         ride = session.scalar(

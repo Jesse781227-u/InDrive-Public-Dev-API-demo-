@@ -22,7 +22,7 @@ EVENT_CATALOGUE: tuple[tuple[str, str], ...] = (
     # The negotiation
     ("ride.searching", "The offer is being shown to nearby drivers."),
     ("ride.offered", "The requester's offer is live and drivers can respond."),
-    ("ride.countered", "At least one driver answered with a different price."),
+    ("ride.countered", "At least one driver made a counter-offer at a different price."),
     ("ride.offer_changed", "The requester raised or changed their offer."),
     ("ride.driver_assigned", "A driver was agreed, at the price in fare.agreed."),
     # The trip
@@ -39,7 +39,7 @@ EVENT_CATALOGUE: tuple[tuple[str, str], ...] = (
     ("delivery.requested", "A delivery was created."),
     ("delivery.searching", "The offer is being shown to nearby couriers."),
     ("delivery.offered", "The sender's offer is live and couriers can respond."),
-    ("delivery.countered", "At least one courier answered with a different price."),
+    ("delivery.countered", "At least one courier made a counter-offer at a different price."),
     ("delivery.offer_changed", "The sender raised or changed their offer."),
     ("delivery.courier_assigned", "A courier was agreed, at the price in fare.agreed."),
     ("delivery.courier_arriving_pickup", "The courier is on the way to the pickup."),

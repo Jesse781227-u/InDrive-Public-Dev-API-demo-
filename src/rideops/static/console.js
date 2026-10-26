@@ -123,7 +123,7 @@
   function money(minor, currency) {
     if (minor === null || minor === undefined) return "—";
     // Prices are in minor units: kobo for the naira. Whole-naira prices are
-    // shown without the kobo, the way a Nigerian rider reads a fare.
+    // shown without the kobo, the way a Nigerian passenger reads a fare.
     var major = minor / 100;
     var digits = minor % 100 === 0 ? 0 : 2;
     var value = Math.abs(major).toLocaleString("en-NG", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -362,7 +362,7 @@
     var productSelect = el("select", { class: "select", id: "product" });
     var modeSelect = el("select", { class: "select", id: "mode" });
     [
-      { value: "on_demand", label: "Immediate - the rider is riding now" },
+      { value: "on_demand", label: "Now - the passenger is ready to go" },
       { value: "scheduled", label: "Scheduled - a fixed pickup time" },
       { value: "flexible_date", label: "Flexible - the guest chooses the time" }
     ].forEach(function (option) {

@@ -29,7 +29,7 @@
     </p>
 
     <figure class="split-photo" data-reveal>
-      {{ photo(photos.city, sizes="(max-width: 900px) 92vw, 44rem") }}
+      {{ photo(photos.driver, sizes="(max-width: 900px) 92vw, 44rem") }}
     </figure>
 
     <h2 data-reveal>What's real and what's simulated</h2>
@@ -48,8 +48,8 @@
     <h2 data-reveal>Why Nigeria</h2>
     <p>
       Nigeria has a fast-growing developer community and businesses that move
-      people and parcels every day, usually coordinating rides and dispatch
-      riders by phone. A public API that keeps inDrive's offer-and-counter
+      people and parcels every day, usually arranging rides and deliveries
+      by phone. A public API that keeps inDrive's offer-and-counter
       model would let them build booking straight into their own tools.
     </p>
 
@@ -64,7 +64,7 @@
     </p>
 
     <h2 id="photos" data-reveal>Photographs</h2>
-    <p>The photographs are by Nigerian photographers, used under the Unsplash License and served by Unsplash:</p>
+    <p>The photographs are used under the Unsplash License and served by Unsplash:</p>
     <ul class="credits">
       {% for key, item in photos.items() %}
       <li><a href="{{ item.page }}?utm_source=indrive_open_api_ng_concept&utm_medium=referral" rel="noopener" target="_blank">{{ item.alt }}</a> by {{ item.by }}</li>
