@@ -1,0 +1,177 @@
+{% extends "portal/base.html" %}
+{% macro tabs(id) %}
+<div class="code" id="{{ id }}" data-tabs>
+  <div class="code__tabs" role="tablist">
+    <button class="code__tab" role="tab" data-lang="curl">curl</button>
+    <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
+    <button class="code__tab" role="tab" data-lang="python">Python</button>
+    <span style="flex: 1;"></span>
+    <button class="code__tab" type="button" data-copy="{{ id }}">Copy</button>
+  </div>
+  {{ caller() }}
+</div>
+{% endmacro %}
+{% block content %}
+<article>
+  <p class="eyebrow">Quickstart</p>
+  <h1 class="display">A first ride in five calls</h1>
+  <p class="section__lead" style="margin-top: var(--space-3);">
+    Book a ride from Ikeja to Victoria Island, offer a price, and take a
+    driver's counter-offer. Prices are integers in kobo, so ₦1,800 is
+    <code class="mono">180000</code>. The examples are set up for this
+    deployment, at <code class="mono" data-base-url></code>.
+  </p>
+
+  <ol class="steps section">
+    <li>
+      <div>
+        <h3>Get a key and set up your client</h3>
+        <p><a href="/developers/keys">Create a sandbox key</a>, then set it in your environment. The JavaScript runs on Node 18 or later; the Python needs <code class="mono">requests</code>.</p>
+        {% call tabs("setup") %}
+<pre data-lang="curl">export INDRIVE_SANDBOX_KEY="sk_test_…"
+export BASE="{{ '{{BASE}}' }}"
+auth=(-H "Authorization: Bearer $INDRIVE_SANDBOX_KEY" -H "Content-Type: application/json")</pre>
+<pre data-lang="js" hidden>const BASE = "{{ '{{BASE}}' }}";
+
+async function api(method, path, body) {
+  const response = await fetch(BASE + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${process.env.INDRIVE_SANDBOX_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: body &amp;&amp; JSON.stringify({ ...body, idempotency_key: crypto.randomUUID() }),
+  });
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.meta.message);
+  return json;
+}</pre>
+<pre data-lang="python" hidden>import os, uuid, requests
+
+BASE = "{{ '{{BASE}}' }}"
+session = requests.Session()
+session.headers["Authorization"] = f"Bearer {os.environ['INDRIVE_SANDBOX_KEY']}"
+
+def api(method, path, body=None):
+    if body is not None:
+        body = {**body, "idempotency_key": str(uuid.uuid4())}
+    response = session.request(method, BASE + path, json=body)
+    response.raise_for_status()
+    return response.json()</pre>
+        {% endcall %}
+      </div>
+    </li>
+
+    <li>
+      <div>
+        <h3>Find the ride product</h3>
+        <p>Products are what can be booked here. Each one has a currency, <code class="mono">NGN</code>, and a time zone, <code class="mono">Africa/Lagos</code>.</p>
+        {% call tabs("products") %}
+<pre data-lang="curl">PRODUCT=$(curl -s "$BASE/products?service_type=ride" "${auth[@]}" | jq -r '.products[0].id')</pre>
+<pre data-lang="js" hidden>const { products } = await api("GET", "/products?service_type=ride");
+const product = products[0].id;</pre>
+<pre data-lang="python" hidden>product = api("GET", "/products?service_type=ride")["products"][0]["id"]</pre>
+        {% endcall %}
+      </div>
+    </li>
+
+    <li>
+      <div>
+        <h3>Get the recommended fare</h3>
+        <p>An estimate fixes the route and returns the <strong>recommended minimum</strong> fare. It is valid for five minutes.</p>
+        {% call tabs("estimate") %}
+<pre data-lang="curl">ESTIMATE=$(curl -s -X POST "$BASE/ride-estimates" "${auth[@]}" -d '{
+  "product_id": "'$PRODUCT'",
+  "booking_mode": "on_demand",
+  "pickup":  {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
+  "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Eko Hotel, Victoria Island"},
+  "idempotency_key": "'$(uuidgen)'"
+}')
+echo "$ESTIMATE" | jq '.fare'</pre>
+<pre data-lang="js" hidden>const estimate = await api("POST", "/ride-estimates", {
+  product_id: product,
+  booking_mode: "on_demand",
+  pickup: { latitude: 6.6142, longitude: 3.3581, address: "Ikeja City Mall" },
+  dropoff: { latitude: 6.4253, longitude: 3.4268, address: "Eko Hotel, Victoria Island" },
+});
+console.log(estimate.fare); // { recommended: 150000, currency: "NGN", … }</pre>
+<pre data-lang="python" hidden>estimate = api("POST", "/ride-estimates", {
+    "product_id": product,
+    "booking_mode": "on_demand",
+    "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
+    "dropoff": {"latitude": 6.4253, "longitude": 3.4268, "address": "Eko Hotel, Victoria Island"},
+})
+print(estimate["fare"])  # {'recommended': 150000, 'currency': 'NGN', …}</pre>
+        {% endcall %}
+      </div>
+    </li>
+
+    <li>
+      <div>
+        <h3>Offer a price</h3>
+        <p>Create the ride with your offer. It can't be below the recommended minimum. A phone number can be written <code class="mono">0803…</code> or <code class="mono">+234803…</code>.</p>
+        {% call tabs("ride") %}
+<pre data-lang="curl">RIDE=$(curl -s -X POST "$BASE/rides" "${auth[@]}" -d '{
+  "estimate_id": "'$(echo "$ESTIMATE" | jq -r .id)'",
+  "requester": {"name": "Lekki Stays front desk"},
+  "passenger": {"name": "Adaeze Okafor", "phone": "08031234567"},
+  "offered_fare": 180000,
+  "idempotency_key": "'$(uuidgen)'"
+}' | jq -r .id)</pre>
+<pre data-lang="js" hidden>const ride = await api("POST", "/rides", {
+  estimate_id: estimate.id,
+  requester: { name: "Lekki Stays front desk" },
+  passenger: { name: "Adaeze Okafor", phone: "08031234567" },
+  offered_fare: 180000, // N1,800
+});</pre>
+<pre data-lang="python" hidden>ride = api("POST", "/rides", {
+    "estimate_id": estimate["id"],
+    "requester": {"name": "Lekki Stays front desk"},
+    "passenger": {"name": "Adaeze Okafor", "phone": "08031234567"},
+    "offered_fare": 180000,  # N1,800
+})</pre>
+        {% endcall %}
+      </div>
+    </li>
+
+    <li>
+      <div>
+        <h3>Choose a driver</h3>
+        <p>After a few seconds, simulated drivers respond. Each one accepts your price or counters it. Accept the one you want; the ride moves to <code class="mono">DRIVER_ASSIGNED</code> at that price.</p>
+        {% call tabs("accept") %}
+<pre data-lang="curl">curl -s "$BASE/rides/$RIDE/offers" "${auth[@]}" \
+  | jq '.offers[] | {id, driver_label, offered_fare, arrival_estimate_seconds}'
+
+curl -s -X PATCH "$BASE/rides/$RIDE" "${auth[@]}" -d '{
+  "accepted_offer_id": "offr_…",
+  "idempotency_key": "'$(uuidgen)'"
+}' | jq '{status, fare}'</pre>
+<pre data-lang="js" hidden>const { offers } = await api("GET", `/rides/${ride.id}/offers`);
+const cheapest = offers[0]; // sorted by price, lowest first
+
+const assigned = await api("PATCH", `/rides/${ride.id}`, {
+  accepted_offer_id: cheapest.id,
+});
+console.log(assigned.status, assigned.fare.agreed);</pre>
+<pre data-lang="python" hidden>offers = api("GET", f"/rides/{ride['id']}/offers")["offers"]
+cheapest = offers[0]  # sorted by price, lowest first
+
+assigned = api("PATCH", f"/rides/{ride['id']}", {"accepted_offer_id": cheapest["id"]})
+print(assigned["status"], assigned["fare"]["agreed"])</pre>
+        {% endcall %}
+      </div>
+    </li>
+  </ol>
+
+  <section class="section card">
+    <div class="card__body">
+      <h2 class="display" style="font-size: var(--text-lg);">Next</h2>
+      <ul style="padding-left: 1.1rem;">
+        <li>Follow the trip without polling: <a href="/developers/webhooks">register a webhook</a>.</li>
+        <li>Send a parcel: <code class="mono">POST /delivery-quotes</code>, then <code class="mono">POST /deliveries</code> with up to three addresses. See the <a href="/docs">API reference</a>.</li>
+        <li>Watch the same ride in the <a href="/console">console</a>, and slow the simulation down to see the negotiation.</li>
+      </ul>
+    </div>
+  </section>
+</article>
+{% endblock %}

@@ -312,13 +312,13 @@ def prepare_attempt(session: Session, delivery: WebhookDelivery) -> AttemptPlan 
     headers = {
         "Content-Type": "application/json",
         "User-Agent": "rideops-webhook/1",
-        "X-RideOps-Event-Id": event.public_id,
-        "X-RideOps-Event-Type": event.event_type,
-        "X-RideOps-Signature": signature,
-        "X-RideOps-Signature-Timestamp": timestamp,
-        "X-RideOps-Signature-Version": str(version.version),
-        "X-RideOps-Delivery-Id": delivery.public_id,
-        "X-RideOps-Attempt": str(attempt_number),
+        "X-Webhook-Event-Id": event.public_id,
+        "X-Webhook-Event-Type": event.event_type,
+        "X-Webhook-Signature": signature,
+        "X-Webhook-Signature-Timestamp": timestamp,
+        "X-Webhook-Signature-Version": str(version.version),
+        "X-Webhook-Delivery-Id": delivery.public_id,
+        "X-Webhook-Attempt": str(attempt_number),
     }
     return AttemptPlan(
         delivery_id=delivery.id,

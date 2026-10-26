@@ -1,0 +1,108 @@
+{% extends "portal/base.html" %}
+{% block content %}
+<article>
+  <p class="eyebrow">Webhooks</p>
+  <h1 class="display">Hear about a ride as it happens</h1>
+  <p class="section__lead" style="margin-top: var(--space-3);">
+    Register an HTTPS endpoint and the API sends every event you subscribe
+    to, signed, in order for each ride, and retried until your endpoint
+    accepts it.
+  </p>
+
+  <section class="section">
+    <h2 class="display" style="font-size: var(--text-lg);">Register an endpoint</h2>
+    <p class="section__lead">Subscribe to exact types, a group such as <code class="mono">ride.*</code>, or everything with <code class="mono">*</code>. The signing secret is returned once.</p>
+    <div class="code" id="register" data-tabs>
+      <div class="code__tabs" role="tablist">
+        <button class="code__tab" role="tab" data-lang="curl">curl</button>
+        <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
+        <button class="code__tab" role="tab" data-lang="python">Python</button>
+      </div>
+<pre data-lang="curl">curl -X POST {{ '{{BASE}}' }}/webhooks \
+  -H "Authorization: Bearer $INDRIVE_SANDBOX_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://example.ng/hooks/indrive",
+    "event_types": ["ride.*", "delivery.delivered"],
+    "idempotency_key": "'$(uuidgen)'"
+  }'</pre>
+<pre data-lang="js" hidden>const response = await fetch("{{ '{{BASE}}' }}/webhooks", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.INDRIVE_SANDBOX_KEY}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    url: "https://example.ng/hooks/indrive",
+    event_types: ["ride.*", "delivery.delivered"],
+    idempotency_key: crypto.randomUUID(),
+  }),
+});
+const { signing_secret } = await response.json(); // shown once</pre>
+<pre data-lang="python" hidden>import os, uuid, requests
+
+response = requests.post(
+    "{{ '{{BASE}}' }}/webhooks",
+    headers={"Authorization": f"Bearer {os.environ['INDRIVE_SANDBOX_KEY']}"},
+    json={
+        "url": "https://example.ng/hooks/indrive",
+        "event_types": ["ride.*", "delivery.delivered"],
+        "idempotency_key": str(uuid.uuid4()),
+    },
+)
+signing_secret = response.json()["signing_secret"]  # shown once</pre>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2 class="display" style="font-size: var(--text-lg);">Verify the signature</h2>
+    <p class="section__lead">
+      <code class="mono">X-Webhook-Signature</code> is <code class="mono">v1=</code> followed by
+      HMAC-SHA256 of <code class="mono">&lt;timestamp&gt;.&lt;raw body&gt;</code>, keyed with your
+      signing secret. The timestamp is in <code class="mono">X-Webhook-Signature-Timestamp</code>.
+      Compute it over the raw bytes, before any JSON parsing.
+    </p>
+    <div class="code" id="verify" data-tabs>
+      <div class="code__tabs" role="tablist">
+        <button class="code__tab" role="tab" data-lang="js">JavaScript</button>
+        <button class="code__tab" role="tab" data-lang="python">Python</button>
+      </div>
+<pre data-lang="js">import crypto from "node:crypto";
+
+export function isGenuine(rawBody, headers, secret) {
+  const timestamp = headers["x-webhook-signature-timestamp"];
+  const expected = "v1=" + crypto
+    .createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest("hex");
+  const supplied = headers["x-webhook-signature"] ?? "";
+  return supplied.length === expected.length &&
+    crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+}</pre>
+<pre data-lang="python" hidden>import hashlib, hmac
+
+def is_genuine(raw_body: bytes, headers, secret: str) -> bool:
+    timestamp = headers["X-Webhook-Signature-Timestamp"]
+    digest = hmac.new(
+        secret.encode(), f"{timestamp}.".encode() + raw_body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(headers.get("X-Webhook-Signature", ""), f"v1={digest}")</pre>
+    </div>
+    <p class="faint" style="margin-top: var(--space-3); font-size: var(--text-sm);">
+      Delivery is at least once, so use the event's <code class="mono">id</code> to ignore duplicates.
+      A redirect or any response other than 2xx counts as a failure and is retried with backoff.
+    </p>
+  </section>
+
+  <section class="section">
+    <h2 class="display" style="font-size: var(--text-lg);">Event types</h2>
+    <p class="section__lead">This is the list the API checks subscriptions against. It is also served as JSON at <a href="/developers/event-types">/developers/event-types</a>.</p>
+    <div class="card card__body--flush" style="overflow-x: auto;">
+      <table class="event-table">
+        <thead><tr><th scope="col">Type</th><th scope="col">When it is sent</th></tr></thead>
+        <tbody id="event-rows"><tr><td colspan="2" class="faint">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</article>
+{% endblock %}

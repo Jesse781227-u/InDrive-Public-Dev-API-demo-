@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import textwrap
 from pathlib import Path
 from xml.etree import ElementTree
@@ -29,7 +30,11 @@ from reportlab.platypus import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_FILE = ROOT / "rideops-api-specification.pdf"
+sys.path.insert(0, str(ROOT / "src"))
+
+from rideops.concept import CONCEPT_NOTICE, CONCEPT_STATEMENT  # noqa: E402
+
+OUTPUT_FILE = ROOT / "indrive-open-api-nigeria-specification.pdf"
 SOURCES = (
     ("API contract", ROOT / "docs" / "api-contract.md"),
     ("Ride and delivery state machines", ROOT / "docs" / "ride-state-machine.md"),
@@ -245,7 +250,7 @@ def footer(canvas, document) -> None:
     canvas.line(48, 32, width - 48, 32)
     canvas.setFont("RideOps-regular", 7.2)
     canvas.setFillColor(SOFT_CHARCOAL)
-    canvas.drawString(48, 19, "RIDEOPS  /  PRODUCT SPECIFICATION  /  STANDALONE SIMULATION")
+    canvas.drawString(48, 19, "PERSONAL CONCEPT  /  NOT AN INDRIVE PRODUCT  /  SIMULATED")
     canvas.setFont("RideOps-bold", 8)
     canvas.setFillColor(DARK_GREEN)
     canvas.drawRightString(width - 48, 19, str(document.page))
@@ -261,9 +266,9 @@ def build_pdf() -> None:
     document = BaseDocTemplate(
         str(OUTPUT_FILE),
         pagesize=A4,
-        title="RideOps | inDrive-inspired Product Specification",
-        author="RideOps",
-        subject="Standalone ride operations product simulation; no live inDrive systems connected",
+        title="inDrive Open API Nigeria | API specification (personal concept)",
+        author="Independent developer (personal concept, not inDrive)",
+        subject="A personal concept of a public API for Nigerian developers; not an inDrive product",
         leftMargin=margin,
         rightMargin=margin,
         topMargin=46,
@@ -280,15 +285,15 @@ def build_pdf() -> None:
     cover_note = ParagraphStyle("CoverNote", parent=cover_copy, fontSize=9, leading=14)
     story = [
         Spacer(1, 112),
-        Paragraph("RIDE OPERATIONS", cover_eyebrow),
+        Paragraph("A CONCEPT FOR DEVELOPERS IN NIGERIA", cover_eyebrow),
         Spacer(1, 10),
-        Paragraph("RideOps<br/>API specification", cover_style),
+        Paragraph("inDrive Open API Nigeria<br/>API specification", cover_style),
         Spacer(1, 18),
-        Paragraph("Peer-to-peer fare negotiation, ride lifecycle, events, and persistence architecture.", cover_copy),
+        Paragraph("Rides and parcel deliveries with a negotiated fare in naira, signed webhooks, and a self-serve sandbox.", cover_copy),
         Spacer(1, 24),
-        Paragraph("STANDALONE PRODUCT CONCEPT  |  LOCAL SIMULATION", badge),
+        Paragraph("PERSONAL CONCEPT PROJECT  |  NOT AN INDRIVE PRODUCT", badge),
         Spacer(1, 125),
-        Paragraph("Inspired by inDrive's product model and visual language. No live inDrive systems are connected.", cover_note),
+        Paragraph(CONCEPT_STATEMENT, cover_note),
         NextPageTemplate("body"),
         PageBreak(),
         Paragraph("Contents", style_set["H1"]),
@@ -304,7 +309,7 @@ def build_pdf() -> None:
             Spacer(1, 28),
             Paragraph("PRODUCT SPECIFICATION", style_set["Eyebrow"]),
             Paragraph(title, style_set["H1"]),
-            Paragraph("RideOps - a standalone product concept using local simulation.", style_set["Body"]),
+            Paragraph(CONCEPT_NOTICE, style_set["Body"]),
             Spacer(1, 10),
         ))
         story.extend(render_markdown(source.read_text(encoding="utf-8"), width - margin * 2, style_set))

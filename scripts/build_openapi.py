@@ -6,9 +6,14 @@ verifies that the document and the application agree.
 """
 
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from rideops.concept import CONCEPT_STATEMENT, PRODUCT_NAME  # noqa: E402
+
 # The document lives inside the package so that it ships with the code and
 # can be served by the application from wherever it is installed.
 OUT = ROOT / "src" / "rideops" / "openapi.json"
@@ -1330,17 +1335,20 @@ def build():
     return {
         "openapi": "3.1.0",
         "info": {
-            "title": "RideOps API",
+            "title": PRODUCT_NAME,
             "version": "1.0.0",
-            "summary": "Ride operations with a peer-to-peer fare.",
+            "summary": "A concept public API for rides and deliveries in Nigeria.",
             "description": (
-                "Creates and tracks rides whose fare is negotiated: the platform "
-                "publishes a recommended minimum, the requester proposes what to "
-                "pay, and drivers accept, counter, or decline.\n\n"
+                "**" + CONCEPT_STATEMENT + "**\n\n"
+                "Creates and tracks rides and parcel deliveries whose price is "
+                "negotiated: the platform publishes a recommended minimum, the "
+                "requester proposes what to pay, and drivers or couriers accept, "
+                "counter, or decline. Prices are in Nigerian naira, in kobo.\n\n"
                 "The dispatch is produced by a local simulation. Every response "
                 "that involves a driver, an offer, or a ride's progress is "
                 "labelled as simulated, and the product never claims otherwise."
             ),
+            "x-concept-notice": CONCEPT_STATEMENT,
             "license": {"name": "Proprietary"},
         },
         "servers": [
@@ -1350,7 +1358,7 @@ def build():
         "tags": [
             {"name": "rides", "description": "Rides, their estimates, and their offers."},
             {"name": "guests", "description": "The guest half of a flexible-date booking."},
-            {"name": "deliveries", "description": "Parcel movements. Deferred in the first release."},
+            {"name": "deliveries", "description": "Parcel deliveries to up to three addresses."},
             {"name": "events", "description": "The immutable event feed."},
             {"name": "webhooks", "description": "Event delivery to a subscriber."},
             {"name": "simulation", "description": "The simulation's pace."},

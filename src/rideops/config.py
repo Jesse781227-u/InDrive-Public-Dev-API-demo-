@@ -77,6 +77,13 @@ class Config:
     CONSOLE_ENABLED = env_flag("CONSOLE_ENABLED", True)
     CONSOLE_ACCESS_TOKEN = os.getenv("CONSOLE_ACCESS_TOKEN", "")
 
+    # --- The developer portal ------------------------------------------------
+    # Anyone can create a sandbox key from /developers/keys. A sandbox key only
+    # reaches the simulation, expires on its own, and is limited per caller.
+    SANDBOX_KEYS_ENABLED = env_flag("SANDBOX_KEYS_ENABLED", True)
+    SANDBOX_KEYS_PER_HOUR = env_int("SANDBOX_KEYS_PER_HOUR", 5)
+    SANDBOX_KEY_LIFETIME_DAYS = env_int("SANDBOX_KEY_LIFETIME_DAYS", 30)
+
     # --- The local simulation ------------------------------------------------
     # Rides, driver responses, and ride progress are produced by a simulation
     # inside this process. There is no outside ride platform, no dispatch

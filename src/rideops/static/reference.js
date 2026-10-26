@@ -1,4 +1,4 @@
-/* RideOps API reference.
+/* inDrive Open API Nigeria API reference.
  *
  * Renders the OpenAPI document the service already serves, using the
  * product's own design system. Writing it here rather than embedding a

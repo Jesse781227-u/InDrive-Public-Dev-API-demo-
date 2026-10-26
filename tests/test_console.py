@@ -49,7 +49,7 @@ class ConsolePageTests(unittest.TestCase):
         response = self.client.get("/console")
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn("RideOps console", body)
+        self.assertIn("inDrive Open API Nigeria", body)
         self.assertIn("id=\"view\"", body)
 
     def test_the_console_carries_no_credential(self):

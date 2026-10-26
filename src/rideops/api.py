@@ -49,6 +49,7 @@ from rideops.delivery_states import (
     validate_delivery_transition,
 )
 from rideops.errors import ApiError
+from rideops.event_catalogue import EVENT_TYPES
 from rideops.providers import (
     PricingRequest,
     ProviderError,
@@ -79,7 +80,9 @@ from rideops.webhook_service import (
 )
 
 api = Blueprint("api", __name__, url_prefix="/api/ride-ops/v1")
-_PHONE = re.compile(r"^\+[1-9][0-9]{7,14}$")
+#: A Nigerian mobile number in E.164 form: +234, then a 7, 8, or 9 network
+#: prefix, then nine more digits.
+_PHONE = re.compile(r"^\+234[789][01][0-9]{8}$")
 _RFC3339_INSTANT = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$"
 )
@@ -1038,11 +1041,32 @@ def _validate_contact(value: Any, field: str, *, email: bool = False) -> dict[st
         contact["email"] = _optional_string(value.get("email"), f"{field}.email", 254)
         contact["reference"] = _optional_string(value.get("reference"), f"{field}.reference", 120)
     else:
-        phone = _required_string(value.get("phone"), f"{field}.phone", 16)
-        if not _PHONE.fullmatch(phone):
-            raise ApiError(422, "invalid_field", f"{field}.phone must be E.164 formatted.", field=f"{field}.phone")
+        _nigerian_phone(value.get("phone"), f"{field}.phone")
         contact["locale"] = _optional_string(value.get("locale"), f"{field}.locale", 20)
     return contact
+
+
+def _nigerian_phone(value: Any, field: str) -> str:
+    """A Nigerian mobile number, normalised to E.164.
+
+    Callers in Nigeria write numbers the local way as often as the
+    international way, so ``0803 123 4567``, ``2348031234567``, and
+    ``+234 803 123 4567`` are all accepted and stored as ``+2348031234567``.
+    """
+    raw = _required_string(value, field, 20)
+    compact = re.sub(r"[\s-]", "", raw)
+    if compact.startswith("0") and len(compact) == 11:
+        compact = "+234" + compact[1:]
+    elif compact.startswith("234"):
+        compact = "+" + compact
+    if not _PHONE.fullmatch(compact):
+        raise ApiError(
+            422,
+            "invalid_field",
+            f"{field} must be a Nigerian mobile number, such as +2348031234567 or 08031234567.",
+            field=field,
+        )
+    return compact
 
 
 @api.post("/rides")
@@ -1054,7 +1078,7 @@ def create_ride():
     estimate_public_id = _required_string(body.get("estimate_id"), "estimate_id", 64)
     requester = _validate_contact(body.get("requester"), "requester", email=True)
     passenger = _validate_contact(body.get("passenger"), "passenger")
-    raw_phone = _required_string(body["passenger"].get("phone"), "passenger.phone", 16)
+    raw_phone = _nigerian_phone(body["passenger"].get("phone"), "passenger.phone")
     metadata = body.get("metadata", {})
     if not isinstance(metadata, dict):
         raise ApiError(422, "invalid_field", "metadata must be an object.", field="metadata")
@@ -2229,8 +2253,8 @@ def create_delivery():
     requester = _validate_contact(body.get("requester"), "requester", email=True)
     sender = _validate_contact(body.get("sender"), "sender")
     recipient = _validate_contact(body.get("recipient"), "recipient")
-    sender_phone = _required_string(body["sender"].get("phone"), "sender.phone", 16)
-    recipient_phone = _required_string(body["recipient"].get("phone"), "recipient.phone", 16)
+    sender_phone = _nigerian_phone(body["sender"].get("phone"), "sender.phone")
+    recipient_phone = _nigerian_phone(body["recipient"].get("phone"), "recipient.phone")
     offered_fare = body.get("offered_fare")
     if offered_fare is not None and (
         isinstance(offered_fare, bool) or not isinstance(offered_fare, int) or offered_fare <= 0
@@ -2756,30 +2780,7 @@ def retrieve_guest_notification(notification_id: str):
 
 # --- Webhook endpoints -----------------------------------------------------
 
-_WEBHOOK_EVENT_TYPES = frozenset(
-    {
-        "ride.requested",
-        "ride.scheduled",
-        "ride.flexible_booking_open",
-        "ride.flexible_time_selected",
-        "ride.flexible_booking_rescheduled",
-        "ride.rescheduled",
-        "ride.searching",
-        "ride.driver_assigned",
-        "ride.driver_arriving",
-        "ride.driver_arrived",
-        "ride.trip_started",
-        "ride.completed",
-        "ride.cancelled",
-        "ride.expired",
-        "ride.no_drivers_available",
-        "ride.failed",
-        "ride.booking_submitted",
-        "ride.booking_reconciled",
-        "delivery.requested",
-        "delivery.cancelled",
-    }
-)
+_WEBHOOK_EVENT_TYPES = EVENT_TYPES
 
 
 def _validate_event_types(value: Any) -> list[str]:

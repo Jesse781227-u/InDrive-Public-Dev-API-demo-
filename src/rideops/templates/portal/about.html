@@ -1,0 +1,56 @@
+{% extends "portal/base.html" %}
+{% block content %}
+<article class="prose">
+  <p class="eyebrow">About this project</p>
+  <h1 class="display">A personal concept, not an inDrive product</h1>
+
+  <div class="notice" role="note" style="margin: var(--space-5) 0;">
+    {{ concept_statement }}
+  </div>
+
+  <h2 class="display">What it is</h2>
+  <p>
+    {{ product_name }} is a working prototype of a public developer API that
+    inDrive could offer in Nigeria. It answers a practical question: what
+    would it take for Nigerian businesses, such as hotels, online stores, and
+    logistics startups, to build inDrive's rides and deliveries into their own
+    products?
+  </p>
+  <p>
+    It is built to look and feel like part of the inDrive ecosystem: the same
+    colours and type, the same negotiated fare, and the API conventions inDrive
+    publishes for its own engineering. That look is the point of the pitch.
+    It is <strong>not</strong> a claim to be inDrive.
+  </p>
+
+  <h2 class="display">What is real and what is simulated</h2>
+  <ul>
+    <li><strong>Real:</strong> the API, its validation, idempotency, and
+      conditional updates; the ride and delivery state machines; the
+      database; signed webhook delivery with retries; the OpenAPI
+      description; the console.</li>
+    <li><strong>Simulated:</strong> every driver, courier, counter-offer,
+      arrival, and trip. Nothing here connects to inDrive or to any other
+      ride platform, and no real driver is ever dispatched.</li>
+    <li><strong>Never collected:</strong> payments. No card, bank, or wallet
+      is involved.</li>
+  </ul>
+
+  <h2 class="display">Why Nigeria</h2>
+  <p>
+    Lagos, Abuja, and Port Harcourt have busy developer communities and
+    businesses that move people and parcels every day, and those businesses
+    usually coordinate rides by phone. A public API that keeps inDrive's
+    offer-and-counter model would let them build booking straight into their
+    own tools.
+  </p>
+
+  <h2 class="display">The brand</h2>
+  <p>
+    The inDrive name and logo are trademarks of their owner. They appear here
+    only to show the concept in context. If you represent inDrive and want
+    the branding changed or removed, contact the author through the project's
+    repository and it will be done.
+  </p>
+</article>
+{% endblock %}

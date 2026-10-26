@@ -46,19 +46,19 @@ from rideops.providers.base import (
 #: Simulated drivers. The roster is fixed so that a demo reads consistently;
 #: the individual responses still vary by ride, because the pricing is
 #: negotiated per ride.
-DRIVER_ROSTER: tuple[tuple[str, float, str], ...] = (
-    ("Amina", 4.9, "Toyota Corolla"),
-    ("Bilal", 4.7, "Hyundai i20"),
-    ("Chen Wei", 4.8, "Kia Rio"),
-    ("Dilnoza", 5.0, "Toyota Yaris"),
-    ("Emeka", 4.6, "Nissan Note"),
-    ("Farida", 4.9, "Hyundai Accent"),
+#: The names and the cars are the ones a rider in Lagos or Abuja would meet.
+DRIVER_ROSTER: tuple[tuple[str, float, str, str], ...] = (
+    ("Chinedu O.", 4.9, "Toyota Corolla", "economy"),
+    ("Aisha B.", 4.8, "Kia Rio", "economy"),
+    ("Tunde A.", 4.7, "Honda Civic", "economy"),
+    ("Ngozi E.", 5.0, "Toyota Camry", "comfort"),
+    ("Ibrahim S.", 4.6, "Hyundai Elantra", "economy"),
+    ("Funmilayo K.", 4.9, "Lexus RX 350", "comfort"),
 )
 
 VEHICLE_CLASSES: tuple[tuple[str, str], ...] = (
-    ("standard", "Standard"),
+    ("economy", "Economy"),
     ("comfort", "Comfort"),
-    ("xl", "XL"),
 )
 
 #: How far above or below the requester's offer a counter lands, as a
@@ -71,12 +71,12 @@ COUNTER_SPREAD = (0.88, 1.04, 1.18)
 #: courier by rating, and a courier may carry up to three addresses, so the
 #: roster includes vehicles that can do that.
 COURIER_ROSTER: tuple[tuple[str, float, str, str], ...] = (
-    ("Adeola", 4.9, "Bicycle", "bicycle"),
-    ("Bao", 4.7, "Motorcycle", "motorcycle"),
-    ("Camila", 4.9, "Car", "car"),
-    ("Dmitri", 4.6, "Van", "van"),
-    ("Esi", 5.0, "Car", "car"),
-    ("Farhan", 4.8, "Van", "van"),
+    ("Adeola F.", 4.9, "Bajaj Boxer motorcycle", "motorcycle"),
+    ("Musa D.", 4.7, "TVS Apache motorcycle", "motorcycle"),
+    ("Chiamaka N.", 4.9, "Toyota Corolla", "car"),
+    ("Segun O.", 4.6, "Toyota HiAce van", "van"),
+    ("Halima Y.", 5.0, "Honda Accord", "car"),
+    ("Emeka U.", 4.8, "Bajaj Boxer motorcycle", "motorcycle"),
 )
 
 
@@ -194,8 +194,7 @@ class SimulatedResponse:
 def pick_driver(seed: str, index: int) -> SimulatedDriver:
     """Choose a driver for the nth response of a ride."""
     rng = seeded_random(f"{seed}:driver:{index}")
-    label, rating, vehicle = DRIVER_ROSTER[rng.randrange(len(DRIVER_ROSTER))]
-    vehicle_class = VEHICLE_CLASSES[rng.randrange(len(VEHICLE_CLASSES))][0]
+    label, rating, vehicle, vehicle_class = DRIVER_ROSTER[rng.randrange(len(DRIVER_ROSTER))]
     return SimulatedDriver(
         label=label,
         rating=rating,

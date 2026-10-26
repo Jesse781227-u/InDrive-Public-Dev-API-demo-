@@ -16,17 +16,11 @@ from sqlalchemy import case, create_engine, event, func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from rideops.auth import credential_digest
+from rideops.concept import CONCEPT_HEADER, CONCEPT_NOTICE
 from rideops.config import Config, validate_configuration
 from rideops.driver_devices import enroll_device_for_ride
 from rideops.db import (
-    ApiCredential,
-    Application,
-    ApplicationEnvironment,
-    ApplicationScope,
     Base,
-    CredentialScope,
-    Product,
     DispatchCallOutcome,
     RequestObservation,
     OutboxJob,
@@ -38,7 +32,9 @@ from rideops.db import (
 )
 from rideops.errors import register_error_handlers
 from rideops.console import console_credential
+from rideops.portal import portal
 from rideops.providers import build_providers
+from rideops.sandbox import issue_sandbox_key
 from sqlalchemy.orm import Session
 
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -85,6 +81,7 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @app.after_request
     def add_response_headers(response):
         response.headers["X-Request-Id"] = request.environ.get("request_id", "")
+        response.headers[CONCEPT_HEADER] = CONCEPT_NOTICE
         if request.endpoint != "metrics" and hasattr(request, "environ"):
             principal = getattr(g, "principal", None)
             device = getattr(g, "device_principal", None)
@@ -423,108 +420,15 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     @with_appcontext
     def sandbox_create_demo():
         """Create a local demo application, products, scopes, and one-time API key."""
-        pepper = app.config["CREDENTIAL_PEPPER"]
-        if not pepper:
-            raise RuntimeError("Set CREDENTIAL_PEPPER before issuing an API key.")
-        scopes = {
-            "products:read",
-            "ride_estimates:write",
-            "delivery_quotes:write",
-            "rides:read",
-            "rides:write",
-            "deliveries:read",
-            "deliveries:write",
-            "events:read",
-            "webhooks:read",
-            "webhooks:write",
-        }
-        app_row = Application(public_id=f"app_{secrets.token_urlsafe(12)}", display_name="Synthetic demo application")
-        app_public_id = app_row.public_id
-        with Session(engine) as session, session.begin():
-            session.add(app_row)
-            session.flush()
-            session.add(ApplicationEnvironment(application_id=app_row.id, environment="test", enabled=True))
-            session.add_all(
-                ApplicationScope(
-                    application_id=app_row.id,
-                    environment="test",
-                    scope=scope,
-                )
-                for scope in scopes
-            )
-            session.flush()
-            secret = secrets.token_urlsafe(36)
-            credential_public_id = secrets.token_urlsafe(12)
-            credential = ApiCredential(
-                public_id=credential_public_id,
-                application_id=app_row.id,
-                environment="test",
-                name="Local demo key",
-                secret_hash=credential_digest(secret, pepper),
-            )
-            session.add(credential)
-            session.flush()
-            session.add_all(
-                CredentialScope(
-                    credential_id=credential.id,
-                    application_id=app_row.id,
-                    environment="test",
-                    scope=scope,
-                )
-                for scope in scopes
-            )
-            session.add_all(
-                [
-                    Product(
-                        public_id=f"prd_ride_{secrets.token_urlsafe(8)}",
-                        environment="test",
-                        service_type="ride",
-                        display_name="Passenger ride",
-                        currency="EUR",
-                        timezone_name="Europe/Berlin",
-                        capabilities={
-                            "booking_modes": ["on_demand", "scheduled", "flexible_date"],
-                            "stops_supported": True,
-                            "vehicle_classes": ["comfort", "xl"],
-                            "fare_table": {
-                                "recommended_minor": 500,
-                                "source": "test_fixture",
-                            },
-                            "booking_policy": {
-                                "quote_ttl_seconds": 300,
-                                "min_schedule_lead_minutes": 30,
-                                "max_schedule_days": 90,
-                                "dispatch_lead_minutes": 30,
-                                "flexible_booking_expiry_hours": 24,
-                            },
-                        },
-                    ),
-                    Product(
-                        public_id=f"prd_delivery_{secrets.token_urlsafe(8)}",
-                        environment="test",
-                        service_type="delivery",
-                        display_name="Parcel delivery",
-                        currency="EUR",
-                        timezone_name="Europe/Berlin",
-                        capabilities={
-                            "package_constraints": {
-                                "length": 800,
-                                "width": 600,
-                                "height": 500,
-                                "weight_grams": 20000,
-                            },
-                            "fare_table": {
-                                "recommended_minor": 600,
-                                "source": "test_fixture",
-                            },
-                            "booking_policy": {"quote_ttl_seconds": 300},
-                        },
-                    ),
-                ]
-            )
-        app.logger.info("Created demo app %s; API key secret is returned once below.", app_public_id)
-        print(f"Application: {app_public_id}")
-        print(f"API key (store securely; shown once): sk_test_{credential_public_id}.{secret}")
+        key = issue_sandbox_key(
+            engine,
+            pepper=app.config["CREDENTIAL_PEPPER"],
+            display_name="Synthetic demo application",
+            key_name="Local demo key",
+        )
+        app.logger.info("Created demo app %s; API key secret is returned once below.", key.application_id)
+        print(f"Application: {key.application_id}")
+        print(f"API key (store securely; shown once): {key.api_key}")
 
     @app.cli.command("driver-device-enroll")
     @click.option("--ride-id", required=True)
@@ -617,5 +521,6 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     from rideops.api import api
 
     app.register_blueprint(api)
+    app.register_blueprint(portal)
     register_error_handlers(app)
     return app

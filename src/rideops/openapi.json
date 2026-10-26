@@ -1,10 +1,11 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "RideOps API",
+    "title": "inDrive Open API Nigeria",
     "version": "1.0.0",
-    "summary": "Ride operations with a peer-to-peer fare.",
-    "description": "Creates and tracks rides whose fare is negotiated: the platform publishes a recommended minimum, the requester proposes what to pay, and drivers accept, counter, or decline.\n\nThe dispatch is produced by a local simulation. Every response that involves a driver, an offer, or a ride's progress is labelled as simulated, and the product never claims otherwise.",
+    "summary": "A concept public API for rides and deliveries in Nigeria.",
+    "description": "**This is a personal project by an independent developer. It shows how inDrive could offer a public API to developers in Nigeria. It is not an inDrive product, it is not affiliated with or endorsed by inDrive, and no inDrive system is connected to it: every ride, driver, courier, and price is produced by a local simulation. The inDrive name and logo are trademarks of their owner and are used here only to illustrate the concept.**\n\nCreates and tracks rides and parcel deliveries whose price is negotiated: the platform publishes a recommended minimum, the requester proposes what to pay, and drivers or couriers accept, counter, or decline. Prices are in Nigerian naira, in kobo.\n\nThe dispatch is produced by a local simulation. Every response that involves a driver, an offer, or a ride's progress is labelled as simulated, and the product never claims otherwise.",
+    "x-concept-notice": "This is a personal project by an independent developer. It shows how inDrive could offer a public API to developers in Nigeria. It is not an inDrive product, it is not affiliated with or endorsed by inDrive, and no inDrive system is connected to it: every ride, driver, courier, and price is produced by a local simulation. The inDrive name and logo are trademarks of their owner and are used here only to illustrate the concept.",
     "license": {
       "name": "Proprietary"
     }
@@ -30,7 +31,7 @@
     },
     {
       "name": "deliveries",
-      "description": "Parcel movements. Deferred in the first release."
+      "description": "Parcel deliveries to up to three addresses."
     },
     {
       "name": "events",
@@ -3951,6 +3952,7 @@
     "authentication_unavailable",
     "booking_mode_unavailable",
     "booking_not_selectable",
+    "concept_not_acknowledged",
     "date_mismatch",
     "delivery_courier_unassigned",
     "delivery_courier_unavailable",
@@ -3996,6 +3998,7 @@
     "ride_offer_not_changeable",
     "ride_terminal",
     "ride_transition_not_allowed",
+    "sandbox_keys_disabled",
     "schedule_out_of_policy",
     "stale_location_update",
     "stops_unavailable",

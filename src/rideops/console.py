@@ -54,7 +54,7 @@ def console_credential(engine, *, lifetime_minutes: int = CONSOLE_LIFETIME_MINUT
         if application is None:
             application = Application(
                 public_id=CONSOLE_APPLICATION_PUBLIC_ID,
-                display_name="RideOps console",
+                display_name="Operations console",
             )
             session.add(application)
             session.flush()

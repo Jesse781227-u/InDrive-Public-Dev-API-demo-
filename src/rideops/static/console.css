@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RideOps design system
+   inDrive Open API Nigeria design system (a personal concept)
 
    The palette and the type are drawn from the inDrive technology guideline:
    a warm beige ground, a deep charcoal for text, a vivid green for the
@@ -211,6 +211,49 @@ h2.display {
 .brand__mark {
   height: 24px;
   width: auto;
+}
+
+.brand__product {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.brand__product small {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--charcoal-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* The statement that this is a personal concept. It sits above everything on
+   every page and is never hidden, at any width. */
+.concept-banner {
+  padding: var(--space-2) var(--space-4);
+  background: var(--charcoal);
+  color: #fff;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.concept-banner strong {
+  color: var(--lime);
+}
+
+.concept-banner a {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.concept-banner a:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
 }
 
 .brand__mark--white {

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rideops"
 version = "1.0.0"
-description = "Ride operations product with a peer-to-peer fare model, an operations console, and a fully simulated dispatch"
+description = "inDrive Open API Nigeria: a personal concept of a public ride and delivery API for Nigerian developers, with a simulated dispatch. Not an inDrive product."
 requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.1,<4",
@@ -31,4 +31,4 @@ pythonpath = ["src"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-rideops = ["openapi.json"]
+rideops = ["openapi.json", "static/*", "static/brand/*", "templates/portal/*"]

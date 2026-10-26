@@ -1,4 +1,4 @@
-# RideOps Product Contract
+# inDrive Open API Nigeria: Product Contract
 
 **Status: the product's own design. It is not a third-party contract, and it
 is not a description of anyone else's API.**
@@ -7,9 +7,17 @@ There is no integrated party. No ride platform, dispatcher, passenger messaging
 route, or payment provider is connected to this product. What follows is what
 the product does, what it guarantees, and what it deliberately does not do.
 
+> **A personal concept project.** This is a personal project by an independent
+> developer. It shows how inDrive could offer a public API to developers in
+> Nigeria. It is not an inDrive product, it is not affiliated with or endorsed
+> by inDrive, and no inDrive system is connected to it.
+
 The visual language and the API conventions are modelled on inDrive's published
 product and engineering guidance, because the product is designed to feel
-native to that ecosystem. See the brand note in the README.
+native to that ecosystem. Because of that, every page, every HTTP response
+(`X-Concept-Notice`), and the OpenAPI document carry the statement above. The
+wording lives in `src/rideops/concept.py`, and the test suite fails if any
+surface drops it.
 
 ---
 
@@ -81,8 +89,17 @@ The full table, with the actors and the guards, is in
 
 They are separate records. The requester is the business contact arranging the
 ride; the passenger is the person riding. The passenger never needs a
-credential. The passenger's phone number is stored encrypted, is never
-returned by the API, and is never forwarded anywhere.
+credential. The passenger's phone number must be a Nigerian mobile number.
+It may be written locally (`0803 123 4567`) or internationally
+(`+2348031234567`), and it is normalised to E.164 before it is stored. It is
+stored encrypted, is never returned by the API, and is never forwarded
+anywhere. The same rule applies to a delivery's sender and recipient.
+
+### 2.4.1 The market
+
+The sandbox is Nigerian. Prices are in naira (`NGN`), as integers in kobo, so
+₦1,500 is `150000`. Booked and flexible rides default to `Africa/Lagos`. The
+recommended minimum is ₦1,500 for a ride and ₦2,000 for a parcel delivery.
 
 ### 2.5 The delivery surface
 
@@ -252,6 +269,24 @@ signature is `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. Redirects are
 not followed, a private target is refused, and delivery is retried with
 bounded jitter until it succeeds or is dead-lettered, after which an operator
 can replay it. Per-endpoint, per-resource order is preserved.
+
+Every state of the ride and delivery state machines has an event type,
+`<resource>.<state in lower case>`, as do the offer changes
+(`ride.offer_changed`, `delivery.offer_changed`). The list is
+`src/rideops/event_catalogue.py`; the API validates subscriptions against it
+and the portal publishes it at `/developers/event-types`.
+
+## 8.1 The developer portal
+
+The portal is the front door: `/` explains the API, `/developers/quickstart`
+books a first ride in five calls, `/developers/keys` issues a sandbox key, and
+`/developers/webhooks` documents signatures and the event catalogue.
+
+A sandbox key is issued to anyone, without an account, once they confirm they
+understand the product is a personal concept. It is scoped to the public API
+(not the simulation's controls), expires after `SANDBOX_KEY_LIFETIME_DAYS`, is
+stored only as a keyed digest, and is limited to `SANDBOX_KEYS_PER_HOUR` per
+calling address. `SANDBOX_KEYS_ENABLED=false` switches it off.
 
 ## 9. What the product does not do
 

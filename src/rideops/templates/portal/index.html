@@ -1,0 +1,103 @@
+{% extends "portal/base.html" %}
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">A concept for developers in Nigeria</p>
+    <h1 class="display">Build on inDrive's fair-price rides</h1>
+    <p class="hero__lead">
+      What could a public inDrive API for Nigerian developers look like? This
+      concept is one answer. It lets your app book rides and parcel deliveries
+      in Lagos, Abuja, and Port Harcourt, using inDrive's model where the
+      rider names the price and drivers answer.
+    </p>
+    <div class="hero__actions">
+      <a class="btn btn--lime" href="/developers/keys">Get a sandbox key</a>
+      <a class="btn btn--ghost" href="/developers/quickstart">Book a first ride in 5 calls</a>
+    </div>
+    <p class="faint" style="margin-top: var(--space-4); font-size: var(--text-sm);">
+      A sandbox only: every driver, courier, and naira here is simulated.
+    </p>
+  </div>
+  <div class="code" aria-label="Example: offer N1,800 for a ride">
+    <div class="code__tabs" role="tablist"><span class="code__tab" aria-selected="true">POST /rides</span></div>
+<pre>{
+  "estimate_id": "est_…",
+  "passenger": {
+    "name": "Adaeze Okafor",
+    "phone": "08031234567"
+  },
+  "requester": { "name": "Front desk" },
+  "offered_fare": 180000,
+  "idempotency_key": "…"
+}
+
+→ 202 Accepted
+{ "status": "REQUESTED",
+  "fare": { "recommended": 150000,
+            "offered": 180000,
+            "currency": "NGN" } }</pre>
+  </div>
+</section>
+
+<section class="section">
+  <p class="eyebrow">Why it is different</p>
+  <h2 class="display">The price is offered, not dictated</h2>
+  <p class="section__lead">
+    Most ride APIs return one price. inDrive's riders propose a fare and
+    drivers accept it, counter it, or pass. The API keeps that model, so your
+    users get the same choice inDrive's own app gives them.
+  </p>
+  <div class="features">
+    <div class="feature">
+      <h3>1 · A recommended minimum</h3>
+      <p>An estimate returns one recommended minimum fare for the route, in kobo.</p>
+    </div>
+    <div class="feature">
+      <h3>2 · Your user's offer</h3>
+      <p>Create the ride with what your user wants to pay. It can't be below the minimum.</p>
+    </div>
+    <div class="feature">
+      <h3>3 · Drivers answer</h3>
+      <p>Each driver accepts or counters. Every response is a record with a price, rating, car, and ETA.</p>
+    </div>
+    <div class="feature">
+      <h3>4 · Your user chooses</h3>
+      <p>Accept one response with a single <code class="mono">PATCH</code>, then follow the trip by webhook.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <p class="eyebrow">What you could build</p>
+  <h2 class="display">Made for how Nigeria moves</h2>
+  <div class="features">
+    <div class="feature">
+      <h3>Rides for staff and guests</h3>
+      <p>Hotels, hospitals, and offices book a ride for someone else. The requester and the passenger are separate people.</p>
+    </div>
+    <div class="feature">
+      <h3>Dispatch for online stores</h3>
+      <p>Send a parcel to up to three addresses with one courier, by motorcycle, car, or van, and track every handoff.</p>
+    </div>
+    <div class="feature">
+      <h3>Booked and flexible trips</h3>
+      <p>Book for now or a fixed time, or let the guest pick the time on a given date.</p>
+    </div>
+    <div class="feature">
+      <h3>Local by default</h3>
+      <p>Naira in kobo, Africa/Lagos time, and phone numbers written either <code class="mono">0803…</code> or <code class="mono">+234…</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <p class="eyebrow">Built like a real platform API</p>
+  <h2 class="display">The conventions you'd expect</h2>
+  <div class="features">
+    <div class="feature"><h3>Idempotent writes</h3><p>Every write carries an <code class="mono">idempotency_key</code>, so retrying on a slow network never books twice.</p></div>
+    <div class="feature"><h3>Signed webhooks</h3><p>HMAC-SHA256 signatures, retries with backoff, secret rotation, and replay of failed deliveries.</p></div>
+    <div class="feature"><h3>OpenAPI 3.1</h3><p>A machine-readable <a href="/openapi.json">description</a> that the test suite checks against the running API.</p></div>
+    <div class="feature"><h3>Conditional updates</h3><p>An <code class="mono">etag</code> on each resource and <code class="mono">If-Match</code> on updates, so two clients can't overwrite each other.</p></div>
+  </div>
+</section>
+{% endblock %}

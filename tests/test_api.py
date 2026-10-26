@@ -51,7 +51,7 @@ class InMemoryRedis:
         return 60
 
 
-def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Europe/Berlin") -> str:
+def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Africa/Lagos") -> str:
     """Render a local wall-clock time with the offset that zone uses on that day.
 
     The offset is resolved from the time zone database rather than hardcoded,
@@ -139,8 +139,8 @@ class ApiTests(unittest.TestCase):
                     environment="test",
                     service_type="ride",
                     display_name="Synthetic ride",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "booking_modes": ["on_demand", "scheduled", "flexible_date"],
                         "booking_policy": {**common_policy, "dispatch_lead_minutes": 30},
@@ -152,8 +152,8 @@ class ApiTests(unittest.TestCase):
                     environment="test",
                     service_type="delivery",
                     display_name="Synthetic delivery",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "package_constraints": {"length": 500, "width": 500, "height": 500, "weight_grams": 5000},
                         "booking_policy": common_policy,
@@ -262,7 +262,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key=key),
         )
@@ -336,8 +336,8 @@ class ApiTests(unittest.TestCase):
                 environment=environment,
                 service_type="ride",
                 display_name="Synthetic isolated ride",
-                currency="EUR",
-                timezone_name="Europe/Berlin",
+                currency="NGN",
+                timezone_name="Africa/Lagos",
                 capabilities={},
             )
             session.add(product)
@@ -357,7 +357,7 @@ class ApiTests(unittest.TestCase):
                 distance_meters=1000,
                 duration_seconds=300,
                 recommended_fare_minor=500,
-                currency="EUR",
+                currency="NGN",
                 expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
                 consumed_at=datetime.now(timezone.utc),
             )
@@ -379,7 +379,7 @@ class ApiTests(unittest.TestCase):
                 stops=[],
                 recommended_fare_minor=500,
                 offered_fare_minor=500,
-                currency="EUR",
+                currency="NGN",
             )
             session.add(ride)
             session.flush()
@@ -434,7 +434,7 @@ class ApiTests(unittest.TestCase):
                 json={
                     "estimate_id": quote.json["id"],
                     "requester": {"name": f"Requester {index}"},
-                    "passenger": {"name": f"Guest {index}", "phone": "+15550102030"},
+                    "passenger": {"name": f"Guest {index}", "phone": "+2348031234567"},
                 },
                 headers=self.headers(key=f"list-ride-{index}"),
             )
@@ -801,7 +801,7 @@ class ApiTests(unittest.TestCase):
         create_body = {
             "estimate_id": quote.json["id"],
             "requester": {"name": "Business requester", "reference": "ref-1"},
-            "passenger": {"name": "Guest passenger", "phone": "+15550102030", "locale": "en"},
+            "passenger": {"name": "Guest passenger", "phone": "+2348031234567", "locale": "en"},
         }
         headers = self.headers(key="create-this-ride")
         created = self.client.post("/api/ride-ops/v1/rides", json=create_body, headers=headers)
@@ -834,7 +834,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="owner-ride"),
         )
@@ -884,7 +884,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="expired-quote"),
         )
@@ -893,14 +893,14 @@ class ApiTests(unittest.TestCase):
 
     def test_scheduled_ride_binds_fixed_time_and_queues_dispatch(self):
         pickup_at = local_pickup_at(3, "14:00:00")
-        quote = self.ride_estimate("scheduled", pickup_at=pickup_at, timezone="Europe/Berlin")
+        quote = self.ride_estimate("scheduled", pickup_at=pickup_at, timezone="Africa/Lagos")
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
             "/api/ride-ops/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="scheduled-ride"),
         )
@@ -913,13 +913,13 @@ class ApiTests(unittest.TestCase):
 
     def test_fixed_time_reschedule_invalidates_old_dispatch_job(self):
         first_pickup = local_pickup_at(3, "14:00:00")
-        quote = self.ride_estimate("scheduled", pickup_at=first_pickup, timezone="Europe/Berlin")
+        quote = self.ride_estimate("scheduled", pickup_at=first_pickup, timezone="Africa/Lagos")
         created = self.client.post(
             "/api/ride-ops/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="scheduled-reschedule-create"),
         )
@@ -927,7 +927,7 @@ class ApiTests(unittest.TestCase):
         second_pickup = local_pickup_at(4, "15:00:00")
         rescheduled = self.client.patch(
             f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": second_pickup, "timezone": "Europe/Berlin"},
+            json={"pickup_at": second_pickup, "timezone": "Africa/Lagos"},
             headers=self.headers(key="scheduled-reschedule"),
         )
         self.assertEqual(rescheduled.status_code, 200, rescheduled.json)
@@ -946,18 +946,18 @@ class ApiTests(unittest.TestCase):
             )
 
     def test_flexible_ride_reschedules_from_scheduled_and_dispatch_window_until_search(self):
-        booked_date = datetime.now(ZoneInfo("Europe/Berlin")).date() + timedelta(days=3)
+        booked_date = datetime.now(ZoneInfo("Africa/Lagos")).date() + timedelta(days=3)
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=booked_date.isoformat(),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         created = self.client.post(
             "/api/ride-ops/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="flexible-reschedule-create"),
         )
@@ -974,7 +974,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "local_date": booked_date.isoformat(),
                 "local_time": "14:30:00",
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers={
                 "Authorization": f"GuestAction {token}",
@@ -992,7 +992,7 @@ class ApiTests(unittest.TestCase):
         pickup_two = local_pickup_at(4, "15:00:00")
         scheduled_reschedule = self.client.patch(
             f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": pickup_two, "timezone": "Europe/Berlin"},
+            json={"pickup_at": pickup_two, "timezone": "Africa/Lagos"},
             headers=self.headers(key="flexible-reschedule-scheduled"),
         )
         self.assertEqual(scheduled_reschedule.status_code, 200, scheduled_reschedule.json)
@@ -1005,7 +1005,7 @@ class ApiTests(unittest.TestCase):
         pickup_three = local_pickup_at(5, "16:00:00")
         dispatch_reschedule = self.client.patch(
             f"/api/ride-ops/v1/rides/{ride_id}",
-            json={"pickup_at": pickup_three, "timezone": "Europe/Berlin"},
+            json={"pickup_at": pickup_three, "timezone": "Africa/Lagos"},
             headers=self.headers(key="flexible-reschedule-dispatch-open"),
         )
         self.assertEqual(dispatch_reschedule.status_code, 200, dispatch_reschedule.json)
@@ -1018,7 +1018,7 @@ class ApiTests(unittest.TestCase):
             f"/api/ride-ops/v1/rides/{ride_id}",
             json={
                 "pickup_at": local_pickup_at(6, "17:00:00"),
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers=self.headers(key="flexible-reschedule-searching"),
         )
@@ -1026,11 +1026,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(searching_reschedule.json["meta"]["reason"], "ride_not_reschedulable")
 
     def test_flexible_guest_capability_is_retrieved_once_and_redeemed_once(self):
-        booked_date = datetime.now(ZoneInfo("Europe/Berlin")).date() + timedelta(days=3)
+        booked_date = datetime.now(ZoneInfo("Africa/Lagos")).date() + timedelta(days=3)
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=booked_date.isoformat(),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
@@ -1038,7 +1038,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="flexible-ride"),
         )
@@ -1063,7 +1063,7 @@ class ApiTests(unittest.TestCase):
         selection = {
             "local_date": booked_date.isoformat(),
             "local_time": "14:30:00",
-            "timezone": "Europe/Berlin",
+            "timezone": "Africa/Lagos",
         }
         guest_headers = {
             "Authorization": f"GuestAction {token}",
@@ -1113,7 +1113,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="worker-ride"),
         )
@@ -1162,8 +1162,8 @@ class ApiTests(unittest.TestCase):
             json={
                 "quote_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "sender": {"name": "Sender", "phone": "+15550102030"},
-                "recipient": {"name": "Recipient", "phone": "+15550102031"},
+                "sender": {"name": "Sender", "phone": "+2348031234567"},
+                "recipient": {"name": "Recipient", "phone": "+2348031234568"},
             },
             headers=self.headers(key="worker-delivery"),
         )
@@ -1216,8 +1216,8 @@ class ApiTests(unittest.TestCase):
             json={
                 "quote_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "sender": {"name": "Sender", "phone": "+15550102030"},
-                "recipient": {"name": "Recipient", "phone": "+15550102031"},
+                "sender": {"name": "Sender", "phone": "+2348031234567"},
+                "recipient": {"name": "Recipient", "phone": "+2348031234568"},
             },
             headers=self.headers(key="create-delivery"),
         )
@@ -1246,7 +1246,7 @@ class ApiTests(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Requester", "email": "private@example.invalid"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="event-ride"),
         )

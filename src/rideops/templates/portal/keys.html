@@ -1,0 +1,65 @@
+{% extends "portal/base.html" %}
+{% block content %}
+<div class="grid grid--split" style="align-items: start;">
+  <section>
+    <p class="eyebrow">Sandbox</p>
+    <h1 class="display">Get a sandbox key</h1>
+    <p class="section__lead" style="margin-top: var(--space-3);">
+      A sandbox key works straight away. It reaches only the simulation,
+      lasts 30 days, and can create rides, deliveries, and webhooks. You
+      don't need an account.
+    </p>
+
+    <form class="card" id="key-form" novalidate>
+      <div class="card__body stack">
+        <div class="field">
+          <label class="field__label" for="app-name">Your app's name</label>
+          <input class="input" id="app-name" name="app-name" maxlength="80" required placeholder="e.g. Lekki Stays front desk">
+          <p class="field__hint">Shown back to you, so you can tell your keys apart.</p>
+        </div>
+        <label class="row" style="align-items: flex-start; gap: var(--space-3);">
+          <input type="checkbox" id="acknowledge" name="acknowledge" required style="margin-top: 0.3rem;">
+          <span>I understand that this is a personal concept project, not an inDrive service, and that every ride and driver in it is simulated.</span>
+        </label>
+        <p class="notice notice--error" id="key-error" role="alert" hidden></p>
+      </div>
+      <div class="card__footer">
+        <button class="btn" type="submit">Create key</button>
+      </div>
+    </form>
+
+    <div class="card" id="key-result" tabindex="-1" hidden>
+      <div class="card__header"><h2 class="display" style="font-size: var(--text-md);">Your key</h2></div>
+      <div class="card__body stack">
+        <p class="notice notice--good">This is the only time the key is shown. Copy it now.</p>
+        <div class="code"><pre id="key-value" class="key-result"></pre></div>
+        <div class="row"><button class="btn btn--sm" type="button" data-copy="key-value">Copy key</button></div>
+        <dl class="pairs">
+          <dt>Application</dt><dd class="mono" id="key-app"></dd>
+          <dt>Expires</dt><dd id="key-expires"></dd>
+          <dt>Base URL</dt><dd class="mono" data-base-url></dd>
+        </dl>
+        <p>Set it in your shell, then follow the <a href="/developers/quickstart">quickstart</a>:</p>
+        <div class="code"><pre id="key-export"></pre></div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="card">
+    <div class="card__header"><h2 class="display" style="font-size: var(--text-md);">What a key can do</h2></div>
+    <div class="card__body">
+      <ul class="stack stack--tight" style="padding-left: 1.1rem; margin: 0;">
+        <li>List ride and delivery products</li>
+        <li>Get estimates and delivery quotes</li>
+        <li>Create, offer on, accept, and cancel rides</li>
+        <li>Create and track deliveries to up to three addresses</li>
+        <li>Read the event feed and register signed webhooks</li>
+      </ul>
+      <p class="faint" style="margin-top: var(--space-4); font-size: var(--text-sm);">
+        Up to 5 keys an hour from one address. Keys are stored only as a
+        salted hash.
+      </p>
+    </div>
+  </aside>
+</div>
+{% endblock %}

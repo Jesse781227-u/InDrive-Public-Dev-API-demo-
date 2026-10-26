@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en-NG">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffef4">
+  <meta name="description" content="{{ concept_notice }} A concept of a public API for rides and deliveries in Nigeria.">
+  <title>{{ title }} · {{ product_name }}</title>
+  <link rel="stylesheet" href="/static/console.css">
+  <link rel="stylesheet" href="/static/portal.css">
+  <link rel="icon" href="/static/brand/indrive-logo-dark.svg" type="image/svg+xml">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="concept-banner" role="note">
+    <strong>Personal concept project.</strong> Not an inDrive product, and not affiliated with or endorsed by inDrive.
+    Every ride, driver, and price here is simulated. <a href="/about">About this project</a>
+  </div>
+
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="/" aria-label="{{ product_name }} home">
+        <img class="brand__mark" src="/static/brand/indrive-logo-dark.svg" alt="inDrive" width="99" height="24">
+        <span class="brand__product">Open API Nigeria<small>Concept</small></span>
+      </a>
+      <nav class="site-nav" aria-label="Developer portal">
+        {% for key, href, label in [
+          ("quickstart", "/developers/quickstart", "Quickstart"),
+          ("reference", "/docs", "API reference"),
+          ("webhooks", "/developers/webhooks", "Webhooks"),
+          ("console", "/console", "Console"),
+          ("about", "/about", "About"),
+        ] %}
+        <a href="{{ href }}"{% if nav == key %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+        <a class="btn btn--sm" href="/developers/keys"{% if nav == "keys" %} aria-current="page"{% endif %}>Get a sandbox key</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page" id="main" tabindex="-1">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <p><strong>{{ product_name }}</strong> is a personal concept, not a product.</p>
+      <p>{{ concept_statement }}</p>
+    </div>
+  </footer>
+
+  <script src="/static/portal.js"></script>
+</body>
+</html>

@@ -1,21 +1,63 @@
-# RideOps
+# inDrive Open API Nigeria
 
-A ride operations product with a **peer-to-peer fare model**: the platform
-publishes a recommended minimum fare, the requester proposes what to pay, and
-drivers accept, counter, or decline. The requester chooses.
+> **A personal concept project.** This is a personal project by an independent
+> developer. It shows how inDrive could offer a public API to developers in
+> Nigeria. It is **not an inDrive product**, it is not affiliated with or
+> endorsed by inDrive, and no inDrive system is connected to it: every ride,
+> driver, courier, and price is produced by a local simulation. The inDrive
+> name and logo are trademarks of their owner and are used here only to
+> illustrate the concept.
 
-It is a standalone build. Rides, driver responses, and ride progress are
-produced by a local simulation — there is no ride platform, dispatcher, or
-messaging route connected, and the product never claims otherwise. The
-interface, the API conventions, and the visual language are modelled on
-inDrive's published product and engineering guidance so the product feels
-native to that ecosystem.
+What would a public inDrive API for Nigerian developers look like? This is a
+working answer: a developer portal, a REST API, signed webhooks, and an
+operations console. Hotels, online stores, and logistics startups in Lagos,
+Abuja, and Port Harcourt could use it to build inDrive rides and parcel
+deliveries into their own products.
 
-> **Brand.** The visual system follows inDrive's published technology
-> guideline (palette, type, spacing) and the header uses inDrive's official
-> logo asset, which is inDrive's trademark. That is a reference, not a
-> licence: before this is shown to anyone outside the team, decide whether the
-> product should carry that mark, use a wordmark, or be re-skinned.
+It keeps the part that makes inDrive different. The platform publishes a
+**recommended minimum fare**, the requester **offers** what to pay, and
+drivers **accept, counter, or decline**. The requester chooses.
+
+## The concept statement is a requirement
+
+The product is deliberately presented in inDrive's visual language, because
+that is the pitch. So it says what it is everywhere a person or a client can
+reach it:
+
+| Surface | What it carries |
+| --- | --- |
+| Every page (portal, console, API reference, driver tool) | A banner that can't be hidden: *Personal concept project. Not an inDrive product…* |
+| Every HTTP response | An `X-Concept-Notice` header |
+| The OpenAPI document | The full statement in `info.description` and `info.x-concept-notice` |
+| A sandbox key | Issued only after the developer confirms they understand it is a concept |
+| `/about` | The full statement, and what is real and what is simulated |
+
+The wording lives once, in `src/rideops/concept.py`, and `tests/test_portal.py`
+fails if any surface drops it.
+
+## The developer portal
+
+| Page | What it does |
+| --- | --- |
+| `/` | The pitch: the negotiated fare, what a Nigerian business could build, and the API's conventions. |
+| `/developers/quickstart` | A first ride in five calls, in curl, JavaScript, and Python. The examples point at the deployment serving them, and a test follows them call by call. |
+| `/developers/keys` | A self-serve sandbox key: no account, valid for 30 days, limited to 5 per hour from one address. |
+| `/developers/webhooks` | Registering an endpoint, verifying the signature, and the full event catalogue. |
+| `/docs` | The API reference, drawn from the OpenAPI document. |
+| `/about` | What the project is and is not. |
+
+## Made for Nigeria
+
+- **Naira, in kobo.** Every price is an integer in minor units: ₦1,500 is
+  `150000`. The sandbox ride's recommended minimum is ₦1,500, a parcel's ₦2,000.
+- **Africa/Lagos** time for booked and flexible rides.
+- **Nigerian mobile numbers**, written the local way or the international way:
+  `0803 123 4567`, `2348031234567`, and `+2348031234567` are all accepted and
+  stored as `+2348031234567`. Numbers from outside Nigeria are refused.
+- **Local routes, drivers, and vehicles.** The console has sample routes in
+  Lagos (Ikeja to Victoria Island, Lekki to Yaba), Abuja (Wuse 2 to the
+  airport), and Port Harcourt. The simulated drivers drive Corollas and Camrys,
+  and the couriers ride Bajaj Boxers.
 
 ## The product
 
@@ -41,7 +83,7 @@ simulation moves on its own.
 
 This is the part that makes the product different from a fixed-price one.
 
-| | A fixed-price platform | RideOps |
+| | A fixed-price platform | inDrive Open API Nigeria |
 | --- | --- | --- |
 | Quote | A price range looked up | **One recommended minimum fare** |
 | Booking | A price, settled | **An offer**, which drivers may counter |
@@ -178,7 +220,8 @@ python -m flask --app rideops:create_app create-demo
 python -m flask --app rideops:create_app run --debug
 ```
 
-Then open `http://localhost:5055/console` and start the worker in a second
+Then open `http://localhost:5055/` for the developer portal, or
+`http://localhost:5055/console` for the console, and start the worker in a second
 shell — it is what puts the offer on the table:
 
 ```powershell
@@ -188,7 +231,7 @@ python -m flask --app rideops:create_app worker
 | Command | Purpose |
 | --- | --- |
 | `db-upgrade` | Apply versioned database migrations. |
-| `create-demo` | Create a demo application, ride types, scopes, and a one-time API key. |
+| `create-demo` | Create a demo application, the Nigerian sandbox products if they are missing, and a one-time API key. The portal's `/developers/keys` does the same without a shell. |
 | `worker` / `worker-once` | Run the durable worker, or process one due unit of work. |
 | `retention-run` | Apply the retention policies once and report what was removed. |
 | `provider-status` | Report the configured adapters. |
@@ -205,6 +248,7 @@ before a session is issued.
 src/rideops/
   api.py            HTTP surface: routes, validation, idempotency, pagination
   app.py            application factory, health, metrics, operator commands
+  concept.py        the personal-concept statement, once, for every surface
   console.py        the console's short-lived credential
   dispatch.py       the simulated dispatch lifecycle
   auth.py           scoped application credentials and driver-device credentials
@@ -212,6 +256,7 @@ src/rideops/
   crypto.py         authenticated encryption for guest capabilities and webhook secrets
   db.py             ORM model
   errors.py         the `meta` error envelope
+  event_catalogue.py  the webhook event types, as the API enforces them
   events.py         canonical event envelope and wire bytes
   http.py           bounded HTTP transport with no redirect following
   providers/        the adapter seam: contracts, and the simulation
@@ -219,8 +264,11 @@ src/rideops/
   retention.py      retention and deletion policies with an audit trail
   ride_states.py    ride state machine
   ride_transitions.py  the single place a ride status changes
+  sandbox.py        sandbox applications, keys, and the Nigerian products
   openapi.json      the OpenAPI description of the public API
+  portal.py         the developer portal and self-serve sandbox keys
   static/           the console, the reference, the driver tool, the design system
+  templates/portal/ the developer portal's pages
   webhooks.py       webhook target validation, signing, retry policy
   webhook_service.py  endpoint management, fan-out, delivery execution
   worker.py         the durable worker
@@ -251,6 +299,8 @@ python -m pytest
 
 ## What is not built
 
+- **No connection to inDrive.** This is a personal concept. Nothing here
+  talks to inDrive, and a sandbox key is not an inDrive credential.
 - **No outside system.** There is no ride platform, dispatcher, or messaging
   route. Every driver, every counter-offer, and every step of a ride is
   simulated, and the product says so everywhere it shows one.

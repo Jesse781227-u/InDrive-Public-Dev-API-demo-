@@ -1,4 +1,4 @@
-/* RideOps console.
+/* inDrive Open API Nigeria console.
  *
  * A small hash-routed client over the ride operations API. It talks to the
  * same public API a third party would, with a short-lived console
@@ -104,10 +104,31 @@
     while (node.firstChild) node.removeChild(node.firstChild);
   }
 
+  // Sample routes in the cities inDrive serves in Nigeria: [lat, lng, address].
+  var ROUTES = [
+    { label: "Lagos - Ikeja to Victoria Island",
+      pickup: [6.6142, 3.3581, "Ikeja City Mall, Obafemi Awolowo Way, Ikeja"],
+      dropoff: [6.4253, 3.4268, "Eko Hotel, Adetokunbo Ademola Street, Victoria Island"] },
+    { label: "Lagos - Lekki Phase 1 to Yaba",
+      pickup: [6.4474, 3.4723, "Admiralty Way, Lekki Phase 1"],
+      dropoff: [6.5158, 3.3896, "University of Lagos, Akoka, Yaba"] },
+    { label: "Abuja - Wuse 2 to the airport",
+      pickup: [9.0765, 7.4795, "Aminu Kano Crescent, Wuse 2"],
+      dropoff: [9.0068, 7.2632, "Nnamdi Azikiwe International Airport"] },
+    { label: "Port Harcourt - GRA to Trans Amadi",
+      pickup: [4.8156, 7.0087, "Tombia Street, GRA Phase 2"],
+      dropoff: [4.8125, 7.0450, "Trans Amadi Industrial Layout"] }
+  ];
+
   function money(minor, currency) {
     if (minor === null || minor === undefined) return "—";
-    var value = (minor / 100).toFixed(2);
-    return currency === "EUR" ? "€" + value : value + " " + (currency || "");
+    // Prices are in minor units: kobo for the naira. Whole-naira prices are
+    // shown without the kobo, the way a Nigerian rider reads a fare.
+    var major = minor / 100;
+    var digits = minor % 100 === 0 ? 0 : 2;
+    var value = Math.abs(major).toLocaleString("en-NG", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    var sign = major < 0 ? "-" : "";
+    return currency === "NGN" ? sign + "₦" + value : sign + value + " " + (currency || "");
   }
 
   function when(value) {
@@ -208,7 +229,7 @@
 
   function setTitle(text) {
     title.textContent = text;
-    document.title = text + " · RideOps console";
+    document.title = text + " · inDrive Open API Nigeria";
   }
 
   /* The console refreshes itself, so a screen reader is told what changed
@@ -349,7 +370,7 @@
     });
     var scheduleInput = el("input", { class: "input", type: "datetime-local", id: "pickup-at" });
     var dateInput = el("input", { class: "input", type: "date", id: "booked-date" });
-    var zoneInput = el("input", { class: "input", id: "timezone", value: "Europe/Berlin" });
+    var zoneInput = el("input", { class: "input", id: "timezone", value: "Africa/Lagos" });
     var scheduleField = el("div", { class: "field" }, [
       el("label", { class: "field__label", for: "pickup-at", text: "Pickup time" }), scheduleInput,
       el("p", { class: "field__hint", text: "The pickup time, in the ride's time zone." })
@@ -370,14 +391,24 @@
       dateField.style.display = mode === "flexible_date" ? "" : "none";
       zoneField.style.display = mode === "on_demand" ? "none" : "";
     });
-    var pickupLat = input("pickup-lat", "Latitude", "52.5200", "52.5200");
-    var pickupLng = input("pickup-lng", "Longitude", "13.4050", "13.4050");
-    var pickupAddress = input("pickup-address", "Pickup address", "Sample entrance", "Sample entrance, Berlin");
-    var dropoffLat = input("dropoff-lat", "Latitude", "52.5100", "52.5100");
-    var dropoffLng = input("dropoff-lng", "Longitude", "13.3900", "13.3900");
-    var dropoffAddress = input("dropoff-address", "Drop-off address", "Sample office", "Sample office, Berlin");
-    var passengerName = input("passenger-name", "Passenger name", "Guest Example", "Guest Example");
-    var passengerPhone = input("passenger-phone", "Passenger phone (E.164)", "+15550102030", "+15550102030");
+    var first = ROUTES[0];
+    var routeSelect = el("select", { class: "select", id: "route" });
+    ROUTES.forEach(function (route, index) {
+      routeSelect.appendChild(el("option", { value: String(index), text: route.label }));
+    });
+    var pickupLat = input("pickup-lat", "Latitude", "6.6142", String(first.pickup[0]));
+    var pickupLng = input("pickup-lng", "Longitude", "3.3581", String(first.pickup[1]));
+    var pickupAddress = input("pickup-address", "Pickup address", "Ikeja City Mall, Lagos", first.pickup[2]);
+    var dropoffLat = input("dropoff-lat", "Latitude", "6.4253", String(first.dropoff[0]));
+    var dropoffLng = input("dropoff-lng", "Longitude", "3.4268", String(first.dropoff[1]));
+    var dropoffAddress = input("dropoff-address", "Drop-off address", "Eko Hotel, Victoria Island", first.dropoff[2]);
+    routeSelect.addEventListener("change", function () {
+      var route = ROUTES[Number(routeSelect.value)];
+      pickupLat.value = route.pickup[0]; pickupLng.value = route.pickup[1]; pickupAddress.value = route.pickup[2];
+      dropoffLat.value = route.dropoff[0]; dropoffLng.value = route.dropoff[1]; dropoffAddress.value = route.dropoff[2];
+    });
+    var passengerName = input("passenger-name", "Passenger name", "Adaeze Okafor", "Adaeze Okafor");
+    var passengerPhone = input("passenger-phone", "Passenger phone", "0803 123 4567", "+2348031234567");
     var requesterName = input("requester-name", "Requester name", "Business contact", "Front desk");
     var requesterRef = input("requester-ref", "Cost centre or reference", "visit-42", "cost-centre-4711");
     var driverNote = input("driver-note", "Note for the driver", "Meet at the sample entrance", "Meet at the main entrance");
@@ -460,6 +491,11 @@
           scheduleField,
           dateField,
           zoneField,
+          el("div", { class: "field" }, [
+            el("label", { class: "field__label", for: "route", text: "Sample route" }),
+            routeSelect,
+            el("p", { class: "field__hint", text: "Fills in a real route in Lagos, Abuja, or Port Harcourt. Edit the points to try your own." })
+          ]),
           el("div", { class: "field-grid field-grid--pair" }, [
             el("div", { class: "field" }, [el("span", { class: "field__label", text: "Pickup" }), pickupLat, pickupLng, pickupAddress]),
             el("div", { class: "field" }, [el("span", { class: "field__label", text: "Drop-off" }), dropoffLat, dropoffLng, dropoffAddress])
@@ -948,7 +984,7 @@
         idempotency_key: uuid(),
         local_date: dateInput.value,
         local_time: timeInput.value + ":00",
-        timezone: ride.timezone || "Europe/Berlin"
+        timezone: ride.timezone || "Africa/Lagos"
       };
       fetch(API + "/guest-bookings/select-time", {
         method: "POST",

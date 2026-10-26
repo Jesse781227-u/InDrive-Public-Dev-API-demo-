@@ -1,6 +1,6 @@
-# RideOps API Contract
+# inDrive Open API Nigeria: API Contract
 
-This contract defines the HTTP surface of the RideOps product: product discovery, fare estimates, booking, negotiation, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
+This contract defines the HTTP surface of inDrive Open API Nigeria, a personal concept that is not an inDrive product: product discovery, fare estimates, booking, negotiation, lifecycle updates, event access, and webhook delivery. Ride and delivery resources have separate schemas and validation while sharing authentication, idempotency, pagination, and observability conventions.
 
 **Status.** This document describes the product's own API. The product is standalone: it is not integrated with any ride platform, and the behaviour below is produced by a local simulation. The product design is set out in [`product-contract.md`](product-contract.md).
 
@@ -100,7 +100,7 @@ This table is the v1 contract. The implementation status of each route is summar
 | `GET` | `/api/ride-ops/v1/products` | List the configured ride types. | `products:read` | `200` |
 | `GET` | `/api/ride-ops/v1/products/{product_id}` | Read product/capability summary. | `products:read` | `200` |
 | `POST` | `/api/ride-ops/v1/ride-estimates` | Quote passenger journey for selected ride product and booking mode. | `ride_estimates:write` | `201` |
-| `POST` | `/api/ride-ops/v1/delivery-quotes` | Quote parcel movement for delivery product and package. Deferred in the first release. | `delivery_quotes:write` | `201` |
+| `POST` | `/api/ride-ops/v1/delivery-quotes` | Quote parcel movement for delivery product and package. | `delivery_quotes:write` | `201` |
 | `POST` | `/api/ride-ops/v1/rides` | Create on-demand, fixed scheduled, or flexible-date guest ride from one ride estimate. | `rides:write` | `202` |
 | `GET` | `/api/ride-ops/v1/rides` | List rides owned by the authenticated application/environment, newest first with a signed opaque cursor. | `rides:read` | `200` |
 | `GET` | `/api/ride-ops/v1/rides/{ride_id}` | Read owned ride. | `rides:read` | `200` |
@@ -112,10 +112,10 @@ This table is the v1 contract. The implementation status of each route is summar
 | `GET` | `/api/ride-ops/v1/rides/{ride_id}/driver` | Read limited assigned driver summary through ride ownership. | `rides:read` | `200` |
 | `POST` | `/api/ride-ops/v1/guest-bookings/select-time` | Consume one-use flexible-booking capability; `Authorization: GuestAction <token>`, no ride ID in path. | Single-purpose guest capability; no app credential or OAuth scope | `200` |
 | `POST` | `/api/ride-ops/v1/test/guest-notifications/{notification_id}/retrieve` | Retrieve a guest action capability from the local test control plane. Test-only, app-scoped and audited. | `rides:read` | `200` |
-| `POST` | `/api/ride-ops/v1/deliveries` | Create parcel delivery from one delivery quote. Deferred in the first release. | `deliveries:write` | `202` |
-| `GET` | `/api/ride-ops/v1/deliveries` | List app deliveries, cursor-paginated. Deferred in the first release. | `deliveries:read` | `200` |
-| `GET` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Read owned delivery. Deferred in the first release. | `deliveries:read` | `200` |
-| `PATCH` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Update a delivery; cancellation only. Deferred in the first release. | `deliveries:write` | `200` |
+| `POST` | `/api/ride-ops/v1/deliveries` | Create parcel delivery from one delivery quote. | `deliveries:write` | `202` |
+| `GET` | `/api/ride-ops/v1/deliveries` | List app deliveries, cursor-paginated. | `deliveries:read` | `200` |
+| `GET` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Read owned delivery. | `deliveries:read` | `200` |
+| `PATCH` | `/api/ride-ops/v1/deliveries/{delivery_id}` | Accept a courier's offer, make a new offer, or cancel. | `deliveries:write` | `200` |
 | `POST` | `/api/ride-ops/v1/webhooks` | Create HTTPS event endpoint; signing secret shown once. | `webhooks:write` | `201` |
 | `GET` | `/api/ride-ops/v1/webhooks` | List endpoints. | `webhooks:read` | `200` |
 | `GET` | `/api/ride-ops/v1/webhooks/{webhook_id}` | Read endpoint metadata. | `webhooks:read` | `200` |
@@ -141,7 +141,7 @@ Device ingestion uses `Authorization: DriverDevice dd_<environment>_<public-id>.
 
 Status request example: `POST /v1/rides/{ride_id}/status` with `{"update_id":"<uuid>","status":"DRIVER_ARRIVING"}` and the same `DriverDevice` authorization. Only the immediate allowed next state is accepted, update IDs are retry-safe, and server time is used for lifecycle timestamps. The browser page currently submits a location observation only; a driver client can call this documented status route after the assigned driver explicitly reports a supported action.
 
-Ride list/detail/driver/location and device status writes are implemented. An operator assigns an eligible pending ride; its assigned device can then advance it through ordered states. Automated dispatch is not configured. Deliveries remain pending until an authorized courier workflow is available. The browser client at `/driver-client` requests one device location reading after an explicit action. Remote browser use requires HTTPS, OS/browser permission, and an authorized assigned device.
+Ride list/detail/driver/location and device status writes are implemented. An operator assigns an eligible pending ride; its assigned device can then advance it through ordered states. Automated dispatch is not configured. Deliveries are dispatched by the simulation, as rides are. The browser client at `/driver-client` requests one device location reading after an explicit action. Remote browser use requires HTTPS, OS/browser permission, and an authorized assigned device.
 
 `POST /v1/rides/{ride_id}/status` accepts `{"update_id":"<uuid>","status":"DRIVER_ARRIVING"}` from the ride-bound device credential. Only the next allowed transition is accepted; retries with the same update UUID and target replay safely. Ride lifecycle/status timestamps are server receipt times. The device endpoint does not authorize assignment or dispatch by itself.
 
@@ -163,8 +163,8 @@ Examples use placeholder values and are intentionally nonfunctional. Sample IDs,
       "booking_modes": ["on_demand", "scheduled", "flexible_date"],
       "stops_supported": true
     },
-    "service_area": {"id": "area_sample", "timezone": "Europe/Example"},
-    "currency": "EUR",
+    "service_area": {"id": "area_sample", "timezone": "Africa/Lagos"},
+    "currency": "NGN",
     "availability": "unconfigured",
     "availability_source": "local_simulation",
     "environment": "test"
@@ -185,9 +185,9 @@ Delivery products use `service_type: "delivery"` and `capabilities.package_const
   "product_id": "prd_ride_sample",
   "booking_mode": "flexible_date",
   "booked_local_date": "2026-11-10",
-  "timezone": "Europe/Example",
-  "pickup": {"latitude": 52.52, "longitude": 13.405, "address": "Sample pickup"},
-  "dropoff": {"latitude": 52.51, "longitude": 13.39},
+  "timezone": "Africa/Lagos",
+  "pickup": {"latitude": 6.6142, "longitude": 3.3581, "address": "Ikeja City Mall"},
+  "dropoff": {"latitude": 6.4253, "longitude": 3.4268},
   "stops": []
 }
 ```
@@ -210,12 +210,12 @@ The response has `id: est_*`, `service_type: ride`, `booking_mode`, the bound sc
   },
   "passenger": {
     "name": "Guest Example",
-    "phone": "+15550102030",
+    "phone": "08031234567",
     "locale": "en"
   },
   "driver_note": "Meet at the sample entrance",
   "expense_note": "Client visit - cost centre 4711",
-  "offered_fare": 1200,
+  "offered_fare": 180000,
   "idempotency_key": "6f1b0e1a-3f5e-4f2a-9d3b-1c0b2f5a7e11",
   "metadata": {"booking_ref": "demo-42"}
 }
@@ -229,7 +229,7 @@ company's rides report. Conflating them loses one of them.
 recommended fare, which is what the app pre-fills, and it may not be
 below it. `idempotency_key` is a client-generated UUID.
 
-Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server validates phone syntax, consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and a `dispatch` block describing what is known about the dispatch. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the guest notification is simulated, and the test control plane makes the guest action available for retrieval.
+Requester is the authenticated app/business contact arranging the ride; passenger is the person riding. The guest does not require an API account. The server requires a Nigerian mobile number (local `0803…` or international `+234803…` form, normalised to E.164), consumes the estimate once, and returns `202` with ride ID, booking mode, initial state, requester/passenger-safe fields, `pickup_at` where fixed/selected, and a `dispatch` block describing what is known about the dispatch. No guest action secret appears in a ride response or event. For flexible rides the response indicates `FLEXIBLE_BOOKING_OPEN`; the guest notification is simulated, and the test control plane makes the guest action available for retrieval.
 
 The `booking` block:
 
@@ -255,7 +255,7 @@ Guest time selection uses `Authorization: GuestAction <single-use-token>`, a req
 {
   "local_date": "2026-11-10",
   "local_time": "14:30:00",
-  "timezone": "Europe/Example",
+  "timezone": "Africa/Lagos",
   "utc_offset": "+01:00"
 }
 ```
@@ -269,8 +269,8 @@ The token authorizes only choosing a valid time for one booking once. The idempo
 ```json
 {
   "product_id": "prd_delivery_sample",
-  "pickup": {"latitude": 52.52, "longitude": 13.405},
-  "dropoff": {"latitude": 52.51, "longitude": 13.39},
+  "pickup": {"latitude": 6.6142, "longitude": 3.3581},
+  "dropoff": {"latitude": 6.4253, "longitude": 3.4268},
   "package": {
     "description": "Sample document envelope",
     "dimensions_mm": {"length": 240, "width": 160, "height": 20},
@@ -288,14 +288,14 @@ Quote response uses `dqt_*`, `service_type: delivery`, package measurements, nul
 {
   "quote_id": "dqt_sample",
   "requester": {"name": "Example business contact", "reference": "parcel-19"},
-  "sender": {"name": "Sender Example", "phone": "+15550102030"},
-  "recipient": {"name": "Recipient Example", "phone": "+15550102031"},
+  "sender": {"name": "Sender Example", "phone": "08031234567"},
+  "recipient": {"name": "Recipient Example", "phone": "+2348031234568"},
   "pickup_note": "Meet at the sample curbside pickup",
   "dropoff_note": "Recipient meets courier at the sample curb"
 }
 ```
 
-The response is `202` with `del_*`, `service_type: delivery`, package summary, sender/recipient-safe fields, initial `REQUESTED` status, configured price source and environment. It contains no passenger ride fields. Without a real courier/operator workflow, it remains pending; no courier, handoff, delivery outcome, message or recipient confirmation is fabricated.
+The response is `202` with `del_*`, `service_type: delivery`, package summary, sender/recipient-safe fields, initial `REQUESTED` status, configured price source and environment. It contains no passenger ride fields. The simulation then shows the offer to simulated couriers, who accept or counter it; the sender accepts one with `PATCH` (`accepted_offer_id`), and the courier's progress is reported through the delivery states and `delivery.*` events. Every courier and handoff is simulated and labelled as such.
 
 ### Stable errors, IDs, pagination, idempotency
 
@@ -331,7 +331,7 @@ The envelope is serialised **once**, at commit time, into the exact bytes that a
 
 ### 4.1 Webhook registration
 
-`POST /v1/webhooks` accepts an HTTPS `url` and a non-empty `event_types` array. Event types may be an exact type (`ride.requested`), a group (`ride.*`), or `*`. An unknown event type is rejected with `422 invalid_field`.
+`POST /v1/webhooks` accepts an HTTPS `url` and a non-empty `event_types` array. Event types may be an exact type (`ride.requested`), a group (`ride.*`), or `*`. An unknown event type is rejected with `422 invalid_field`. The known types are listed in `src/rideops/event_catalogue.py` and served at `GET /developers/event-types`: every ride and delivery state, lower-cased under its resource, plus `ride.offer_changed` and `delivery.offer_changed`.
 
 The destination URL is validated at registration and re-validated immediately before every delivery:
 
@@ -349,13 +349,13 @@ Delivery headers:
 
 | Header | Value |
 | --- | --- |
-| `X-RideOps-Event-Id` | The event's public identifier. |
-| `X-RideOps-Event-Type` | The event type. |
-| `X-RideOps-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
-| `X-RideOps-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
-| `X-RideOps-Signature-Version` | The secret version that signed the request. |
-| `X-RideOps-Delivery-Id` | The delivery's public identifier. |
-| `X-RideOps-Attempt` | The attempt number, starting at 1. |
+| `X-Webhook-Event-Id` | The event's public identifier. |
+| `X-Webhook-Event-Type` | The event type. |
+| `X-Webhook-Signature` | `v1=<hex>` — `HMAC-SHA256(secret, "<timestamp>.<raw body>")`. |
+| `X-Webhook-Signature-Timestamp` | The RFC 3339 timestamp used in the signature. |
+| `X-Webhook-Signature-Version` | The secret version that signed the request. |
+| `X-Webhook-Delivery-Id` | The delivery's public identifier. |
+| `X-Webhook-Attempt` | The attempt number, starting at 1. |
 
 Rules:
 

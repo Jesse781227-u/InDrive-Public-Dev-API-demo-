@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-def local_date(days_ahead: int = 0, zone_name: str = "Europe/Berlin") -> str:
+def local_date(days_ahead: int = 0, zone_name: str = "Africa/Lagos") -> str:
     """A date in the booking's own time zone.
 
     The booking window is expressed in the product's local time zone, so a
@@ -58,7 +58,7 @@ from rideops.worker import process_one
 from rideops.webhooks import retry_delay_seconds, validate_endpoint_url
 
 
-def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Europe/Berlin") -> str:
+def local_pickup_at(days_ahead: int, local_time: str, zone_name: str = "Africa/Lagos") -> str:
     """Render a local wall-clock time with the offset that zone uses on that day."""
     zone = ZoneInfo(zone_name)
     day = date.today() + timedelta(days=days_ahead)
@@ -235,8 +235,8 @@ class WebhookTestsBase(unittest.TestCase):
                     environment="test",
                     service_type="ride",
                     display_name="Integration ride",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "booking_modes": ["on_demand", "scheduled", "flexible_date"],
                         "stops_supported": True,
@@ -293,7 +293,7 @@ class WebhookTestsBase(unittest.TestCase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key=key or f"ride-{secrets.token_urlsafe(8)}"),
         )
@@ -408,11 +408,11 @@ class WebhookDeliveryTests(WebhookTestsBase):
                 from rideops.crypto import decrypt_webhook_secret
 
                 secret = decrypt_webhook_secret(version.secret_ciphertext)
-            timestamp = request["headers"]["X-RideOps-Signature-Timestamp"]
+            timestamp = request["headers"]["X-Webhook-Signature-Timestamp"]
             expected = hmac.new(
                 secret.encode(), timestamp.encode() + b"." + request["body"], hashlib.sha256
             ).hexdigest()
-            self.assertEqual(request["headers"]["X-RideOps-Signature"], f"v1={expected}")
+            self.assertEqual(request["headers"]["X-Webhook-Signature"], f"v1={expected}")
 
     def test_failed_delivery_is_retried_and_can_be_dead_lettered(self):
         import rideops.webhook_service as webhook_service
@@ -684,14 +684,14 @@ class SimulationDispatchTests(WebhookTestsBase):
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(3),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         created = self.client.post(
             "/api/ride-ops/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="flexible"),
         )
@@ -807,14 +807,14 @@ class RetentionTests(WebhookTestsBase):
 
     def test_expired_guest_capabilities_are_purged_with_an_audit_record(self):
         engine = self.app.extensions["database_engine"]
-        quote = self.ride_estimate("flexible_date", booked_local_date=local_date(), timezone="Europe/Berlin")
+        quote = self.ride_estimate("flexible_date", booked_local_date=local_date(), timezone="Africa/Lagos")
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
             "/api/ride-ops/v1/rides",
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="retention-ride"),
         )
@@ -911,7 +911,7 @@ class RideNoteTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business", "reference": "cost-centre-4711"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
                 "driver_note": "Meet at the sample entrance",
                 "expense_note": "Client visit",
             },
@@ -934,7 +934,7 @@ class RideNoteTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="unnoted-ride"),
         )
@@ -947,13 +947,13 @@ class RideNoteTests(WebhookTestsBase):
         inside = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(80),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(inside.status_code, 201, inside.json)
         outside = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(120),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(outside.status_code, 422)
         self.assertEqual(outside.json["meta"]["reason"], "schedule_out_of_policy")
@@ -1013,7 +1013,7 @@ class InDriveFareModelTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
                 "offered_fare": 100,
             },
             headers=self.headers(key="low-offer"),
@@ -1028,7 +1028,7 @@ class InDriveFareModelTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
                 "offered_fare": 900,
             },
             headers=self.headers(key="high-offer"),
@@ -1095,7 +1095,7 @@ class HouseStyleTests(WebhookTestsBase):
             "idempotency_key": key,
             "estimate_id": quote.json["id"],
             "requester": {"name": "Business"},
-            "passenger": {"name": "Guest", "phone": "+15550102030"},
+            "passenger": {"name": "Guest", "phone": "+2348031234567"},
         }
         first = self.client.post("/api/ride-ops/v1/rides", json=body, headers=self.headers(key="body"))
         second = self.client.post("/api/ride-ops/v1/rides", json=body, headers=self.headers(key="body"))
@@ -1111,7 +1111,7 @@ class HouseStyleTests(WebhookTestsBase):
                 "idempotency_key": "not-a-uuid",
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="bad-uuid"),
         )
@@ -1130,7 +1130,7 @@ class ConsoleTests(WebhookTestsBase):
         response = self.client.get("/console")
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn("RideOps console", body)
+        self.assertIn("inDrive Open API Nigeria", body)
         self.assertNotIn("sk_test_", body)
         self.assertNotIn("sk_live_", body)
 
@@ -1231,7 +1231,7 @@ class SimulationSettingsTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
                 "metadata": {"simulate": {"dispatch": "unconfirmed"}},
             },
             headers=self.headers(key="unconfirmed"),
@@ -1252,7 +1252,7 @@ class SimulationSettingsTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key="outcome"),
         )
@@ -1276,7 +1276,7 @@ class GuestInvitationTests(WebhookTestsBase):
         quote = self.ride_estimate(
             "flexible_date",
             booked_local_date=local_date(3),
-            timezone="Europe/Berlin",
+            timezone="Africa/Lagos",
         )
         self.assertEqual(quote.status_code, 201, quote.json)
         created = self.client.post(
@@ -1284,7 +1284,7 @@ class GuestInvitationTests(WebhookTestsBase):
             json={
                 "estimate_id": quote.json["id"],
                 "requester": {"name": "Business"},
-                "passenger": {"name": "Guest", "phone": "+15550102030"},
+                "passenger": {"name": "Guest", "phone": "+2348031234567"},
             },
             headers=self.headers(key=key),
         )
@@ -1325,7 +1325,7 @@ class GuestInvitationTests(WebhookTestsBase):
                 "idempotency_key": str(uuid.uuid4()),
                 "local_date": local_date(3),
                 "local_time": "14:30:00",
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers={"Authorization": "GuestAction " + token, "Content-Type": "application/json"},
         )
@@ -1338,7 +1338,7 @@ class GuestInvitationTests(WebhookTestsBase):
                 "idempotency_key": str(uuid.uuid4()),
                 "local_date": local_date(3),
                 "local_time": "15:30:00",
-                "timezone": "Europe/Berlin",
+                "timezone": "Africa/Lagos",
             },
             headers={"Authorization": "GuestAction " + token, "Content-Type": "application/json"},
         )
@@ -1364,8 +1364,8 @@ class DeliveryNegotiationTests(WebhookTestsBase):
                     environment="test",
                     service_type="delivery",
                     display_name="Parcel",
-                    currency="EUR",
-                    timezone_name="Europe/Berlin",
+                    currency="NGN",
+                    timezone_name="Africa/Lagos",
                     capabilities={
                         "package_constraints": {
                             "length": 800,
@@ -1432,8 +1432,8 @@ class DeliveryNegotiationTests(WebhookTestsBase):
             "idempotency_key": str(uuid.uuid4()),
             "quote_id": quote.json["id"],
             "requester": {"name": "Business"},
-            "sender": {"name": "Sender", "phone": "+15550102030"},
-            "recipient": {"name": "Recipient", "phone": "+15550102031"},
+            "sender": {"name": "Sender", "phone": "+2348031234567"},
+            "recipient": {"name": "Recipient", "phone": "+2348031234568"},
         }
         if offered_fare is not None:
             body["offered_fare"] = offered_fare
@@ -1508,8 +1508,8 @@ class DeliveryNegotiationTests(WebhookTestsBase):
                 "idempotency_key": str(uuid.uuid4()),
                 "quote_id": self._quote().json["id"],
                 "requester": {"name": "Business"},
-                "sender": {"name": "Sender", "phone": "+15550102030"},
-                "recipient": {"name": "Recipient", "phone": "+15550102031"},
+                "sender": {"name": "Sender", "phone": "+2348031234567"},
+                "recipient": {"name": "Recipient", "phone": "+2348031234568"},
                 "offered_fare": 100,
             },
             headers=self.headers(key="low"),
