@@ -21,6 +21,9 @@ from rideops.auth import Principal, enforce_rate_limit, require_device_scope, re
 from rideops.crypto import decrypt, encrypt, guest_token_digest
 from rideops.db import (
     Delivery,
+    DeliveryCourier,
+    DeliveryCourierAssignment,
+    DeliveryOffer,
     DeliveryQuote,
     DeliveryTransition,
     Driver,
@@ -329,6 +332,7 @@ def _delivery_data(delivery: Delivery) -> dict[str, Any]:
         "recipient": delivery.recipient,
         "pickup": delivery.pickup,
         "dropoff": delivery.dropoff,
+        "stops": list(delivery.stops or []),
         "package": delivery.package,
         "fare": {
             "recommended": delivery.recommended_fare_minor,
@@ -342,6 +346,14 @@ def _delivery_data(delivery: Delivery) -> dict[str, Any]:
             "distance_meters": None,
             "duration_seconds": None,
             "source": delivery.routing_source,
+        },
+        "dispatch": {
+            "mode": delivery.dispatch_mode,
+            "simulated": True,
+            "state": delivery.dispatch_state,
+            "order_id": delivery.dispatch_order_id,
+            "error_code": delivery.dispatch_error_code,
+            "started_at": _timestamp(delivery.dispatch_started_at),
         },
         "environment": delivery.environment,
         "created_at": _timestamp(delivery.created_at),
@@ -892,6 +904,30 @@ def create_ride_estimate():
         session.close()
 
 
+def _delivery_stops(value: Any) -> list[dict[str, Any]]:
+    """The addresses a delivery will be carried to.
+
+    inDrive's business delivery carries up to three addresses with one
+    courier, so a delivery is a list of stops rather than a single drop-off.
+    """
+    if value is None:
+        raise ApiError(
+            422, "invalid_field", "At least one address is required.", field="stops"
+        )
+    if not isinstance(value, list) or not value:
+        raise ApiError(
+            422, "invalid_field", "stops must be a non-empty array.", field="stops"
+        )
+    if len(value) > 3:
+        raise ApiError(
+            422,
+            "too_many_stops",
+            "A courier carries up to three addresses.",
+            field="stops",
+        )
+    return [_point(stop, f"stops[{index}]") for index, stop in enumerate(value)]
+
+
 @api.post("/delivery-quotes")
 @require_scope("delivery_quotes:write")
 @_mutation
@@ -901,7 +937,8 @@ def create_delivery_quote():
     if "scenario" in body:
         raise ApiError(422, "invalid_field", "Synthetic delivery scenarios are not accepted by the API.", field="scenario")
     product_id = _required_string(body.get("product_id"), "product_id", 64)
-    pickup, dropoff = _point(body.get("pickup"), "pickup"), _point(body.get("dropoff"), "dropoff")
+    stops = _delivery_stops(body.get("stops"))
+    pickup, dropoff = stops[0], stops[-1]
     package = body.get("package")
     if not isinstance(package, dict):
         raise ApiError(422, "invalid_field", "package must be an object.", field="package")
@@ -949,6 +986,7 @@ def create_delivery_quote():
                     product_id=product.id,
                     pickup=pickup,
                     dropoff=dropoff,
+                    stops=stops,
                     package=normalized_package,
                     distance_meters=None,
                     duration_seconds=None,
@@ -967,6 +1005,7 @@ def create_delivery_quote():
                     "service_type": "delivery",
                     "pickup": quote.pickup,
                     "dropoff": quote.dropoff,
+                    "stops": quote.stops,
                     "package": quote.package,
                     "distance_meters": None,
                     "duration_seconds": None,
@@ -2233,6 +2272,7 @@ def create_delivery():
                     recipient_phone_ciphertext=encrypt(recipient_phone),
                     pickup=quote.pickup,
                     dropoff=quote.dropoff,
+                    stops=list(quote.stops or []),
                     package=quote.package,
                     pickup_note=_optional_string(body.get("pickup_note"), "pickup_note", 500),
                     dropoff_note=_optional_string(body.get("dropoff_note"), "dropoff_note", 500),
@@ -2248,6 +2288,22 @@ def create_delivery():
                 session.add(DeliveryTransition(delivery_id=delivery.id, sequence=1, from_status=None, to_status=delivery.status, actor="app", occurred_at=now))
                 data = _delivery_data(delivery)
                 emit_event(session, principal=principal, resource_type="delivery", resource_id=delivery.public_id, sequence=1, event_type="delivery.requested", data=_delivery_event_data(delivery))
+                schedule_job(
+                    session,
+                    principal=principal,
+                    job_type="simulate_delivery_dispatch",
+                    payload={
+                        "delivery_id": delivery.public_id,
+                        "expected_version": delivery.version,
+                    },
+                    dedupe_key=f"delivery:{delivery.public_id}:dispatch",
+                    run_at=utcnow()
+                    + timedelta(
+                        seconds=int(
+                            current_app.config.get("SIMULATION_DISPATCH_DELAY_SECONDS", 6)
+                        )
+                    ),
+                )
                 body_out = _response_body(data)
                 complete_idempotency(record, 202, body_out)
                 result = (202, body_out)
@@ -2276,6 +2332,121 @@ def get_delivery(delivery_id: str):
         return jsonify(_response_body(_delivery_data(delivery)))
 
 
+def _schedule_delivery_progress(session, delivery) -> None:
+    """Start the delivery's journey once a courier has been chosen."""
+    from rideops.delivery_dispatch import schedule_next_step
+
+    delay = int(current_app.config.get("SIMULATION_PROGRESS_DELAY_SECONDS", 8))
+    schedule_next_step(
+        session,
+        delivery,
+        delay_seconds=delay,
+        generation=delivery.event_sequence,
+    )
+
+
+def _accept_courier_offer(session, principal, delivery, body) -> dict[str, Any]:
+    """The sender accepts a courier's response."""
+    from rideops.delivery_dispatch import accept_courier
+
+    offer_public_id = _required_string(
+        body.get("accepted_offer_id"), "accepted_offer_id", 64
+    )
+    offer = session.scalar(
+        select(DeliveryOffer).where(
+            DeliveryOffer.delivery_id == delivery.id,
+            (DeliveryOffer.public_id == offer_public_id)
+            | (DeliveryOffer.external_offer_id == offer_public_id),
+        )
+    )
+    if offer is None:
+        raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+    if offer.status != "pending":
+        raise ApiError(
+            409, "delivery_offer_not_available", "That courier response is no longer available."
+        )
+    if DeliveryStatus(delivery.status) not in {
+        DeliveryStatus.OFFERED,
+        DeliveryStatus.COUNTERED,
+    }:
+        raise ApiError(
+            409,
+            "delivery_offer_not_acceptable",
+            "A courier can only be chosen while the price is still being negotiated.",
+        )
+    accept_courier(session, delivery, offer)
+    _schedule_delivery_progress(session, delivery)
+    return _delivery_data(delivery)
+
+
+def _reoffer_delivery(session, principal, delivery, body) -> dict[str, Any]:
+    """The sender makes a new offer instead of accepting a counter-offer."""
+    from rideops.delivery_dispatch import _transition  # local import: same package
+
+    offered = body.get("offered_fare")
+    if isinstance(offered, bool) or not isinstance(offered, int) or offered <= 0:
+        raise ApiError(
+            422,
+            "invalid_field",
+            "offered_fare must be a positive integer in minor currency units.",
+            field="offered_fare",
+        )
+    if offered < delivery.recommended_fare_minor:
+        raise ApiError(
+            422,
+            "offered_fare_below_recommended",
+            "The offered fare must not be below the recommended minimum fare.",
+            field="offered_fare",
+        )
+    if DeliveryStatus(delivery.status) not in {
+        DeliveryStatus.OFFERED,
+        DeliveryStatus.COUNTERED,
+    }:
+        raise ApiError(
+            409,
+            "delivery_offer_not_changeable",
+            "The price cannot be changed once a courier has been chosen.",
+        )
+    now = utcnow()
+    for offer in session.scalars(
+        select(DeliveryOffer).where(
+            DeliveryOffer.delivery_id == delivery.id,
+            DeliveryOffer.status == "pending",
+        )
+    ).all():
+        offer.status = "expired"
+        offer.updated_at = now
+    delivery.offered_fare_minor = offered
+    delivery.version += 1
+    delivery.event_sequence += 1
+    delivery.updated_at = now
+    if DeliveryStatus(delivery.status) is DeliveryStatus.COUNTERED:
+        _transition(
+            session, delivery, DeliveryStatus.OFFERED, DeliveryActor.APP
+        )
+    else:
+        session.add(
+            DeliveryTransition(
+                delivery_id=delivery.id,
+                sequence=delivery.event_sequence,
+                from_status=DeliveryStatus.OFFERED.value,
+                to_status=DeliveryStatus.OFFERED.value,
+                actor="app",
+                occurred_at=now,
+            )
+        )
+        emit_event(
+            session,
+            principal=principal,
+            resource_type="delivery",
+            resource_id=delivery.public_id,
+            sequence=delivery.event_sequence,
+            event_type="delivery.offer_changed",
+            data=_delivery_event_data(delivery),
+        )
+    return _delivery_data(delivery)
+
+
 @api.patch("/deliveries/<string:delivery_id>")
 @require_scope("deliveries:write")
 @_mutation
@@ -2298,25 +2469,57 @@ def update_delivery(delivery_id: str):
                 ).with_for_update())
                 if delivery is None:
                     raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
-                if body.get("status") != "cancelled":
+                if body.get("status") == "cancelled":
+                    try:
+                        validate_delivery_transition(
+                            DeliveryStatus(delivery.status),
+                            DeliveryStatus.CANCELLED,
+                            DeliveryActor.APP,
+                        )
+                    except InvalidDeliveryTransition as error:
+                        raise ApiError(409, "delivery_not_cancellable", str(error)) from error
+                    old_status = delivery.status
+                    now = utcnow()
+                    delivery.status, delivery.status_changed_at, delivery.updated_at = (
+                        DeliveryStatus.CANCELLED.value,
+                        now,
+                        now,
+                    )
+                    delivery.version += 1
+                    delivery.event_sequence += 1
+                    delivery.dispatch_state = "cancelled"
+                    session.add(
+                        DeliveryTransition(
+                            delivery_id=delivery.id,
+                            sequence=delivery.event_sequence,
+                            from_status=old_status,
+                            to_status=delivery.status,
+                            actor="app",
+                            occurred_at=now,
+                        )
+                    )
+                    emit_event(
+                        session,
+                        principal=principal,
+                        resource_type="delivery",
+                        resource_id=delivery.public_id,
+                        sequence=delivery.event_sequence,
+                        event_type="delivery.cancelled",
+                        data=_delivery_event_data(delivery),
+                    )
+                    data = _delivery_data(delivery)
+                elif body.get("accepted_offer_id"):
+                    data = _accept_courier_offer(session, principal, delivery, body)
+                elif body.get("offered_fare") is not None:
+                    data = _reoffer_delivery(session, principal, delivery, body)
+                else:
                     raise ApiError(
                         422,
                         "unsupported_delivery_change",
-                        "The only supported delivery change is cancellation.",
+                        "A delivery can be cancelled, a courier can be accepted, "
+                        "or a new offer can be made.",
                         field="status",
                     )
-                try:
-                    validate_delivery_transition(DeliveryStatus(delivery.status), DeliveryStatus.CANCELLED, DeliveryActor.APP)
-                except InvalidDeliveryTransition as error:
-                    raise ApiError(409, "delivery_not_cancellable", str(error)) from error
-                old_status = delivery.status
-                now = utcnow()
-                delivery.status, delivery.status_changed_at, delivery.updated_at = DeliveryStatus.CANCELLED.value, now, now
-                delivery.version += 1
-                delivery.event_sequence += 1
-                session.add(DeliveryTransition(delivery_id=delivery.id, sequence=delivery.event_sequence, from_status=old_status, to_status=delivery.status, actor="app", occurred_at=now))
-                data = _delivery_data(delivery)
-                emit_event(session, principal=principal, resource_type="delivery", resource_id=delivery.public_id, sequence=delivery.event_sequence, event_type="delivery.cancelled", data=_delivery_event_data(delivery))
                 body_out = _response_body(data)
                 complete_idempotency(record, 200, body_out)
                 result = (200, body_out)
@@ -2327,6 +2530,100 @@ def update_delivery(delivery_id: str):
         return response
     finally:
         session.close()
+
+
+@api.get("/deliveries/<string:delivery_id>/courier")
+@require_scope("deliveries:read")
+def get_delivery_courier(delivery_id: str):
+    """Read a limited summary of the courier carrying a delivery."""
+    _require_delivery_surface()
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        delivery = session.scalar(
+            select(Delivery).where(
+                Delivery.public_id == delivery_id,
+                Delivery.application_id == principal.application_id,
+                Delivery.environment == principal.environment,
+            )
+        )
+        if delivery is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        assignment = session.scalar(
+            select(DeliveryCourierAssignment).where(
+                DeliveryCourierAssignment.delivery_id == delivery.id,
+                DeliveryCourierAssignment.application_id == principal.application_id,
+                DeliveryCourierAssignment.environment == principal.environment,
+            )
+        )
+        if assignment is None:
+            raise ApiError(
+                409, "delivery_courier_unassigned", "No courier is assigned to this delivery."
+            )
+        courier = session.scalar(
+            select(DeliveryCourier).where(
+                DeliveryCourier.id == assignment.courier_id,
+                DeliveryCourier.application_id == principal.application_id,
+                DeliveryCourier.environment == principal.environment,
+            )
+        )
+        if courier is None:
+            raise ApiError(409, "delivery_courier_unavailable", "The courier is unavailable.")
+        return jsonify(
+            _response_body(
+                {
+                    "display_name": courier.display_name,
+                    "rating": float(courier.rating) if courier.rating is not None else None,
+                    "vehicle": courier.vehicle_summary,
+                    "assigned_at": _timestamp(assignment.assigned_at),
+                    "source": courier.source,
+                }
+            )
+        )
+
+
+@api.get("/deliveries/<string:delivery_id>/offers")
+@require_scope("deliveries:read")
+def list_delivery_offers(delivery_id: str):
+    """List the couriers' responses to the sender's offer."""
+    _require_delivery_surface()
+    principal = g.principal
+    with Session(current_app.extensions["database_engine"]) as session:
+        delivery = session.scalar(
+            select(Delivery).where(
+                Delivery.public_id == delivery_id,
+                Delivery.application_id == principal.application_id,
+                Delivery.environment == principal.environment,
+            )
+        )
+        if delivery is None:
+            raise ApiError(404, "resource_not_found", "The requested resource could not be found.")
+        offers = session.scalars(
+            select(DeliveryOffer)
+            .where(
+                DeliveryOffer.delivery_id == delivery.id,
+                DeliveryOffer.application_id == principal.application_id,
+                DeliveryOffer.environment == principal.environment,
+            )
+            .order_by(DeliveryOffer.offered_fare_minor.asc(), DeliveryOffer.created_at.asc())
+        ).all()
+        data = [
+            {
+                "id": offer.public_id,
+                "external_offer_id": offer.external_offer_id,
+                "courier_label": offer.courier_label,
+                "courier_rating": float(offer.courier_rating)
+                if offer.courier_rating is not None
+                else None,
+                "vehicle": offer.vehicle_summary,
+                "offered_fare": offer.offered_fare_minor,
+                "currency": offer.currency,
+                "arrival_estimate_seconds": offer.arrival_estimate_seconds,
+                "status": offer.status,
+                "created_at": _timestamp(offer.created_at),
+            }
+            for offer in offers
+        ]
+    return jsonify(_collection("offers", data))
 
 
 @api.post("/guest-bookings/select-time")

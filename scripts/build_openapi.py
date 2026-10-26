@@ -495,6 +495,41 @@ SCHEMAS = {
             "created_at": {"type": "string", "format": "date-time"},
         },
     },
+    "DeliveryCourier": {
+        "type": "object",
+        "description": "A limited summary of the assigned courier. No identifiers are exposed.",
+        "required": ["display_name"],
+        "properties": {
+            "display_name": {"type": "string"},
+            "rating": {"type": ["number", "null"]},
+            "vehicle": {"type": "object", "additionalProperties": True},
+            "assigned_at": {"type": "string", "format": "date-time"},
+            "source": {"type": "string"},
+        },
+    },
+    "DeliveryOffer": {
+        "type": "object",
+        "description": (
+            "A courier's response to the sender's offer. A response at the same "
+            "price is an acceptance; a different price is a counter-offer."
+        ),
+        "required": ["id", "courier_label", "offered_fare", "currency", "status"],
+        "properties": {
+            "id": {"type": "string"},
+            "external_offer_id": {"type": "string"},
+            "courier_label": {"type": "string"},
+            "courier_rating": {"type": ["number", "null"]},
+            "vehicle": {"type": "object", "additionalProperties": True},
+            "offered_fare": {"type": "integer", "description": "In minor units."},
+            "currency": {"type": "string"},
+            "arrival_estimate_seconds": {"type": ["integer", "null"]},
+            "status": {
+                "type": "string",
+                "enum": ["pending", "accepted", "declined", "expired"],
+            },
+            "created_at": {"type": "string", "format": "date-time"},
+        },
+    },
     "SimulationSettings": {
         "type": "object",
         "description": "The simulation's pace. The dispatch is simulated, and these are its timings.",
@@ -1050,6 +1085,40 @@ def build():
                         },
                     }
                 ),
+            ),
+        },
+        "/deliveries/{delivery_id}/courier": {
+            "parameters": [
+                {
+                    "name": "delivery_id",
+                    "in": "path",
+                    "required": True,
+                    "description": "The delivery's opaque identifier.",
+                    "schema": {"type": "string"},
+                }
+            ],
+            "get": op(
+                "getDeliveryCourier",
+                "Read a limited summary of the courier carrying a delivery.",
+                ["deliveries"],
+                {**ok(ref("DeliveryCourier")), **error()},
+            ),
+        },
+        "/deliveries/{delivery_id}/offers": {
+            "parameters": [
+                {
+                    "name": "delivery_id",
+                    "in": "path",
+                    "required": True,
+                    "description": "The delivery's opaque identifier.",
+                    "schema": {"type": "string"},
+                }
+            ],
+            "get": op(
+                "listDeliveryOffers",
+                "List the couriers' responses to the sender's offer.",
+                ["deliveries"],
+                {**ok(collection("DeliveryOffer")), **error()},
             ),
         },
         "/events": {

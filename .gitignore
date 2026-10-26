@@ -56,3 +56,6 @@ secrets/
 
 # Redis snapshot files, if a local server runs in the project directory
 dump.rdb
+
+# Local scratch work
+tmp/

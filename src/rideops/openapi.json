@@ -1179,7 +1179,8 @@
           "invalid_field",
           "invalid_json",
           "package_out_of_policy",
-          "resource_not_found"
+          "resource_not_found",
+          "too_many_stops"
         ]
       }
     },
@@ -1407,11 +1408,151 @@
         },
         "x-error-reasons": [
           "delivery_not_cancellable",
+          "delivery_offer_not_acceptable",
+          "delivery_offer_not_available",
+          "delivery_offer_not_changeable",
           "delivery_surface_deferred",
           "invalid_field",
           "invalid_json",
+          "offered_fare_below_recommended",
           "resource_not_found",
           "unsupported_delivery_change"
+        ]
+      }
+    },
+    "/deliveries/{delivery_id}/courier": {
+      "parameters": [
+        {
+          "name": "delivery_id",
+          "in": "path",
+          "required": true,
+          "description": "The delivery's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDeliveryCourier",
+        "summary": "Read a limited summary of the courier carrying a delivery.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCourier"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "delivery_courier_unassigned",
+          "delivery_courier_unavailable",
+          "delivery_surface_deferred",
+          "resource_not_found"
+        ]
+      }
+    },
+    "/deliveries/{delivery_id}/offers": {
+      "parameters": [
+        {
+          "name": "delivery_id",
+          "in": "path",
+          "required": true,
+          "description": "The delivery's opaque identifier.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listDeliveryOffers",
+        "summary": "List the couriers' responses to the sender's offer.",
+        "tags": [
+          "deliveries"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "cursors"
+                  ],
+                  "properties": {
+                    "DeliveryOffer": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeliveryOffer"
+                      }
+                    },
+                    "cursors": {
+                      "$ref": "#/components/schemas/Cursors"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-error-reasons": [
+          "delivery_surface_deferred",
+          "resource_not_found"
         ]
       }
     },
@@ -3262,6 +3403,93 @@
           }
         }
       },
+      "DeliveryCourier": {
+        "type": "object",
+        "description": "A limited summary of the assigned courier. No identifiers are exposed.",
+        "required": [
+          "display_name"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "rating": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "DeliveryOffer": {
+        "type": "object",
+        "description": "A courier's response to the sender's offer. A response at the same price is an acceptance; a different price is a counter-offer.",
+        "required": [
+          "id",
+          "courier_label",
+          "offered_fare",
+          "currency",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "external_offer_id": {
+            "type": "string"
+          },
+          "courier_label": {
+            "type": "string"
+          },
+          "courier_rating": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "vehicle": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "offered_fare": {
+            "type": "integer",
+            "description": "In minor units."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "arrival_estimate_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "declined",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "SimulationSettings": {
         "type": "object",
         "description": "The simulation's pace. The dispatch is simulated, and these are its timings.",
@@ -3724,7 +3952,12 @@
     "booking_mode_unavailable",
     "booking_not_selectable",
     "date_mismatch",
+    "delivery_courier_unassigned",
+    "delivery_courier_unavailable",
     "delivery_not_cancellable",
+    "delivery_offer_not_acceptable",
+    "delivery_offer_not_available",
+    "delivery_offer_not_changeable",
     "delivery_surface_deferred",
     "device_authentication_required",
     "device_ride_mismatch",
@@ -3767,6 +4000,7 @@
     "stale_location_update",
     "stops_unavailable",
     "timezone_mismatch",
+    "too_many_stops",
     "unsupported_delivery_change",
     "webhook_delivery_not_replayable",
     "webhooks_unavailable"

@@ -47,7 +47,14 @@ from rideops.dispatch import (
     notify_guest,
     simulation_settings,
 )
-from rideops.db import Event, GuestAction, OutboxJob, RequestObservation, Ride
+from rideops.db import (
+    Delivery,
+    Event,
+    GuestAction,
+    OutboxJob,
+    RequestObservation,
+    Ride,
+)
 from rideops.providers.registry import ProviderBundle
 from rideops.ride_states import RideActor, RideMode, RideStatus
 from rideops.ride_transitions import ride_principal as _ride_principal
@@ -120,14 +127,22 @@ def process_one(engine, providers: ProviderBundle | None = None) -> bool:
 
 
 def _resolve_providers(providers: ProviderBundle | None) -> ProviderBundle | None:
-    """Use the explicitly supplied adapters, or the ones this deployment uses."""
+    """Use the explicitly supplied adapters, or the ones this deployment uses.
+
+    The worker must not depend on being called from a request: it runs in its
+    own process, and it is called directly by tests. When there is no
+    application context the adapters are built from the configuration.
+    """
     if providers is not None:
         return providers
     from flask import current_app, has_app_context
 
     if has_app_context():
         return current_app.extensions.get("providers")
-    return None
+    from rideops.config import current_config
+    from rideops.providers import build_providers
+
+    return build_providers(current_config())
 
 
 def _claim_job(engine) -> ClaimedJob | None:
@@ -176,6 +191,12 @@ def _execute_job(engine, providers: ProviderBundle | None, job: ClaimedJob) -> N
             _run_ride_progress(engine, job)
         elif job.job_type == "simulate_guest_notification":
             _run_guest_notification(engine, providers, job)
+        elif job.job_type == "simulate_delivery_dispatch":
+            _run_delivery_dispatch(engine, job)
+        elif job.job_type == "simulate_delivery_negotiation_end":
+            _run_delivery_negotiation_end(engine, job)
+        elif job.job_type == "simulate_delivery_progress":
+            _run_delivery_progress(engine, job)
         elif job.job_type == "run_retention":
             _run_retention(engine, job)
         elif job.job_type in _DEAD_LETTER_CODES:
@@ -454,6 +475,136 @@ def _run_guest_notification(engine, providers: ProviderBundle | None, job: Claim
         _complete_job(engine, job)
         return
     _retry_job(engine, job, "notification_delivery_failed")
+
+
+def _run_delivery_dispatch(engine, job: ClaimedJob) -> None:
+    """Put the sender's offer live and collect the couriers' responses."""
+    from rideops.delivery_dispatch import dispatch_delivery
+
+    delivery_public_id = job.payload.get("delivery_id")
+    if not isinstance(delivery_public_id, str):
+        _dead_letter(engine, job, "invalid_job_payload")
+        return
+    session = Session(engine)
+    try:
+        with session.begin():
+            outcome = dispatch_delivery(
+                session,
+                delivery_public_id=delivery_public_id,
+                application_id=job.application_id,
+                environment=job.environment,
+            )
+    finally:
+        session.close()
+    if outcome.state == "missing":
+        _dead_letter(engine, job, "invalid_job_payload")
+        return
+    _schedule_delivery_negotiation_end(engine, job, delivery_public_id)
+    _complete_job(engine, job)
+
+
+def _schedule_delivery_negotiation_end(engine, job: ClaimedJob, delivery_public_id: str) -> None:
+    """Queue the moment the offer stops attracting responses."""
+    session = Session(engine)
+    try:
+        with session.begin():
+            delivery = session.scalar(
+                select(Delivery).where(
+                    Delivery.public_id == delivery_public_id,
+                    Delivery.application_id == job.application_id,
+                    Delivery.environment == job.environment,
+                )
+            )
+            if delivery is None:
+                return
+            window = int(_worker_config(engine).get("SIMULATION_OFFER_WINDOW_SECONDS", 120))
+            schedule_job(
+                session,
+                principal=_ride_principal(delivery),
+                job_type="simulate_delivery_negotiation_end",
+                payload={"delivery_id": delivery.public_id},
+                dedupe_key=f"delivery:{delivery.public_id}:negotiation-end",
+                run_at=_now() + timedelta(seconds=window),
+            )
+    finally:
+        session.close()
+
+
+def _run_delivery_negotiation_end(engine, job: ClaimedJob) -> None:
+    """The offer window closes and a courier takes the offered price."""
+    from rideops.delivery_dispatch import close_negotiation
+
+    delivery_public_id = job.payload.get("delivery_id")
+    if not isinstance(delivery_public_id, str):
+        _dead_letter(engine, job, "invalid_job_payload")
+        return
+    session = Session(engine)
+    try:
+        with session.begin():
+            outcome = close_negotiation(
+                session,
+                delivery_public_id=delivery_public_id,
+                application_id=job.application_id,
+                environment=job.environment,
+            )
+    finally:
+        session.close()
+    if outcome.state == "assigned":
+        _schedule_delivery_progress(engine, job, delivery_public_id)
+    _complete_job(engine, job)
+
+
+def _schedule_delivery_progress(engine, job: ClaimedJob, delivery_public_id: str) -> None:
+    """Queue the next step of the delivery's journey."""
+    session = Session(engine)
+    try:
+        with session.begin():
+            delivery = session.scalar(
+                select(Delivery).where(
+                    Delivery.public_id == delivery_public_id,
+                    Delivery.application_id == job.application_id,
+                    Delivery.environment == job.environment,
+                )
+            )
+            if delivery is None:
+                return
+            delay = int(_worker_config(engine).get("SIMULATION_PROGRESS_DELAY_SECONDS", 8))
+            schedule_job(
+                session,
+                principal=_ride_principal(delivery),
+                job_type="simulate_delivery_progress",
+                payload={"delivery_id": delivery.public_id, "generation": delivery.event_sequence},
+                dedupe_key=f"delivery:{delivery.public_id}:progress:{delivery.event_sequence}",
+                run_at=_now() + timedelta(seconds=delay),
+            )
+    finally:
+        session.close()
+
+
+def _run_delivery_progress(engine, job: ClaimedJob) -> None:
+    """Move a delivery one step further along its journey."""
+    from rideops.delivery_dispatch import advance_delivery
+
+    delivery_public_id = job.payload.get("delivery_id")
+    if not isinstance(delivery_public_id, str):
+        _dead_letter(engine, job, "invalid_job_payload")
+        return
+    session = Session(engine)
+    try:
+        with session.begin():
+            result = advance_delivery(
+                session,
+                delivery_public_id=delivery_public_id,
+                application_id=job.application_id,
+                environment=job.environment,
+            )
+    finally:
+        session.close()
+    # Every step but the last schedules the next one, so the journey runs to
+    # the recipient rather than stalling half way.
+    if result not in {"delivered", "idle", "missing"}:
+        _schedule_delivery_progress(engine, job, delivery_public_id)
+    _complete_job(engine, job)
 
 
 def _run_retention(engine, job: ClaimedJob) -> None:

@@ -217,6 +217,7 @@ class DeliveryQuote(Base):
     status: Mapped[str] = mapped_column(String(16), default="available", nullable=False)
     pickup: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     dropoff: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    stops: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
     package: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     distance_meters: Mapped[int | None] = mapped_column(Integer)
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
@@ -570,6 +571,7 @@ class Delivery(Base):
     recipient_phone_ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     pickup: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     dropoff: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    stops: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
     package: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     pickup_note: Mapped[str | None] = mapped_column(Text)
     dropoff_note: Mapped[str | None] = mapped_column(Text)
@@ -581,36 +583,102 @@ class Delivery(Base):
     fare_source_version: Mapped[str | None] = mapped_column(String(80))
     routing_source: Mapped[str] = mapped_column(String(32), nullable=False, default="unconfigured")
     routing_source_version: Mapped[str | None] = mapped_column(String(80))
+    dispatch_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="simulated", server_default=text("'simulated'")
+    )
+    dispatch_state: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default=text("'pending'")
+    )
+    dispatch_order_id: Mapped[str | None] = mapped_column(String(128))
+    dispatch_error_code: Mapped[str | None] = mapped_column(String(80))
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     terminal_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class SyntheticCourier(Base):
-    __tablename__ = "synthetic_couriers"
+class DeliveryCourier(Base):
+    """A courier who can take a delivery.
+
+    The requester chooses among the couriers who respond, by price, rating,
+    and arrival time - the same way they choose a driver.
+    """
+
+    __tablename__ = "delivery_couriers"
     __table_args__ = (
-        UniqueConstraint("id", "application_id", "environment"),
-        ForeignKeyConstraint(
-            ["application_id", "environment"],
-            ["application_environments.application_id", "application_environments.environment"],
-            ondelete="RESTRICT",
+        UniqueConstraint("id", "application_id", "environment", name="uq_delivery_courier_tenant"),
+        CheckConstraint(
+            "source IN ('operator_provided', 'simulation', 'test_fixture')",
+            name="ck_delivery_courier_source",
         ),
-        Index("ix_synthetic_couriers_tenant", "application_id", "environment"),
+        Index("ix_delivery_couriers_tenant", "application_id", "environment"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     environment: Mapped[str] = mapped_column(String(8), nullable=False)
     display_name: Mapped[str] = mapped_column(String(80), nullable=False)
-    synthetic: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    rating: Mapped[float | None] = mapped_column(Numeric(3, 2))
+    vehicle_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="simulation", server_default=text("'simulation'")
+    )
+
+
+class DeliveryOffer(Base):
+    """A courier's response to a delivery's fare offer.
+
+    A courier accepts the offered price or proposes a different one. The
+    response that is accepted is the one whose price becomes the agreed fare.
+    """
+
+    __tablename__ = "delivery_offers"
+    __table_args__ = (
+        UniqueConstraint("public_id", name="uq_delivery_offer_public"),
+        UniqueConstraint("delivery_id", "external_offer_id", name="uq_delivery_offer_external"),
+        UniqueConstraint("id", "application_id", "environment", name="uq_delivery_offer_tenant"),
+        ForeignKeyConstraint(
+            ["delivery_id", "application_id", "environment"],
+            ["deliveries.id", "deliveries.application_id", "deliveries.environment"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'declined', 'expired')",
+            name="ck_delivery_offer_status",
+        ),
+        CheckConstraint("offered_fare_minor > 0", name="ck_delivery_offer_fare"),
+        Index("ix_delivery_offers_delivery", "delivery_id", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    public_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    delivery_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    environment: Mapped[str] = mapped_column(String(8), nullable=False)
+    external_offer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    courier_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    courier_rating: Mapped[float | None] = mapped_column(Numeric(3, 2))
+    vehicle_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    offered_fare_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    arrival_estimate_seconds: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="simulated")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class DeliveryCourierAssignment(Base):
+    """The courier carrying a delivery.
+
+    A courier may carry more than one delivery, so the assignment is unique
+    per delivery rather than per courier.
+    """
+
     __tablename__ = "delivery_courier_assignments"
     __table_args__ = (
         UniqueConstraint("delivery_id", name="uq_delivery_courier_assignment"),
-        UniqueConstraint("courier_id", name="uq_courier_single_assignment"),
         ForeignKeyConstraint(
             ["delivery_id", "application_id", "environment"],
             ["deliveries.id", "deliveries.application_id", "deliveries.environment"],
@@ -618,7 +686,7 @@ class DeliveryCourierAssignment(Base):
         ),
         ForeignKeyConstraint(
             ["courier_id", "application_id", "environment"],
-            ["synthetic_couriers.id", "synthetic_couriers.application_id", "synthetic_couriers.environment"],
+            ["delivery_couriers.id", "delivery_couriers.application_id", "delivery_couriers.environment"],
             ondelete="RESTRICT",
         ),
     )

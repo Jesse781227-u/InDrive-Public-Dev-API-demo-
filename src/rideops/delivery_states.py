@@ -4,6 +4,8 @@ from enum import StrEnum
 class DeliveryStatus(StrEnum):
     REQUESTED = "REQUESTED"
     SEARCHING = "SEARCHING"
+    OFFERED = "OFFERED"
+    COUNTERED = "COUNTERED"
     COURIER_ASSIGNED = "COURIER_ASSIGNED"
     COURIER_ARRIVING_PICKUP = "COURIER_ARRIVING_PICKUP"
     COURIER_ARRIVED_PICKUP = "COURIER_ARRIVED_PICKUP"
@@ -22,6 +24,7 @@ class DeliveryStatus(StrEnum):
 class DeliveryActor(StrEnum):
     APP = "app"
     LOCAL_WORKER = "local_worker"
+    SIMULATION = "simulation"
     SYSTEM = "system"
 
 
@@ -39,6 +42,8 @@ _APP_CANCELLABLE = frozenset(
     {
         DeliveryStatus.REQUESTED,
         DeliveryStatus.SEARCHING,
+        DeliveryStatus.OFFERED,
+        DeliveryStatus.COUNTERED,
         DeliveryStatus.COURIER_ASSIGNED,
         DeliveryStatus.COURIER_ARRIVING_PICKUP,
         DeliveryStatus.COURIER_ARRIVED_PICKUP,
@@ -46,10 +51,29 @@ _APP_CANCELLABLE = frozenset(
     }
 )
 
+#: The states a delivery passes through while a courier is carrying it.
+_COURIER_PROGRESS = (
+    DeliveryStatus.COURIER_ASSIGNED,
+    DeliveryStatus.COURIER_ARRIVING_PICKUP,
+    DeliveryStatus.COURIER_ARRIVED_PICKUP,
+    DeliveryStatus.AWAITING_SENDER_HANDOFF,
+    DeliveryStatus.PARCEL_PICKED_UP,
+    DeliveryStatus.IN_TRANSIT,
+    DeliveryStatus.COURIER_ARRIVED_DROPOFF,
+    DeliveryStatus.AWAITING_RECIPIENT,
+    DeliveryStatus.DELIVERED,
+)
+
 _TRANSITIONS = {
     (DeliveryStatus.REQUESTED, DeliveryStatus.SEARCHING),
-    (DeliveryStatus.SEARCHING, DeliveryStatus.COURIER_ASSIGNED),
+    (DeliveryStatus.SEARCHING, DeliveryStatus.OFFERED),
     (DeliveryStatus.SEARCHING, DeliveryStatus.NO_COURIERS_AVAILABLE),
+    (DeliveryStatus.OFFERED, DeliveryStatus.COUNTERED),
+    (DeliveryStatus.OFFERED, DeliveryStatus.COURIER_ASSIGNED),
+    (DeliveryStatus.OFFERED, DeliveryStatus.NO_COURIERS_AVAILABLE),
+    (DeliveryStatus.COUNTERED, DeliveryStatus.COURIER_ASSIGNED),
+    (DeliveryStatus.COUNTERED, DeliveryStatus.OFFERED),
+    (DeliveryStatus.COUNTERED, DeliveryStatus.NO_COURIERS_AVAILABLE),
     (DeliveryStatus.COURIER_ASSIGNED, DeliveryStatus.COURIER_ARRIVING_PICKUP),
     (DeliveryStatus.COURIER_ARRIVING_PICKUP, DeliveryStatus.COURIER_ARRIVED_PICKUP),
     (DeliveryStatus.COURIER_ARRIVED_PICKUP, DeliveryStatus.AWAITING_SENDER_HANDOFF),
@@ -61,6 +85,10 @@ _TRANSITIONS = {
     (DeliveryStatus.AWAITING_RECIPIENT, DeliveryStatus.DELIVERED),
     (DeliveryStatus.AWAITING_RECIPIENT, DeliveryStatus.DELIVERY_FAILED),
 }
+
+#: Who may move a delivery. The simulation drives the courier's progress; the
+#: requester chooses the courier and may cancel.
+_WORKER_ACTORS = frozenset({DeliveryActor.LOCAL_WORKER, DeliveryActor.SIMULATION})
 
 
 class InvalidDeliveryTransition(ValueError):
@@ -89,11 +117,20 @@ def validate_delivery_transition(
         return
 
     if target == DeliveryStatus.FAILED:
-        if actor != DeliveryActor.SYSTEM or not permanent_failure:
+        if actor not in (DeliveryActor.SYSTEM, DeliveryActor.SIMULATION) or not permanent_failure:
             raise InvalidDeliveryTransition(
                 "Only a classified permanent system fault may fail a delivery."
             )
         return
 
-    if actor != DeliveryActor.LOCAL_WORKER or (current, target) not in _TRANSITIONS:
+    # The requester chooses the courier, and may make a new offer instead of
+    # accepting a counter-offer.
+    if target in (DeliveryStatus.COURIER_ASSIGNED, DeliveryStatus.OFFERED):
+        if actor not in (DeliveryActor.APP, DeliveryActor.SIMULATION):
+            raise InvalidDeliveryTransition("Only the requester may choose a courier.")
+        if (current, target) not in _TRANSITIONS:
+            raise InvalidDeliveryTransition("Delivery transition is not allowed.")
+        return
+
+    if actor not in _WORKER_ACTORS or (current, target) not in _TRANSITIONS:
         raise InvalidDeliveryTransition("Delivery transition is not allowed.")

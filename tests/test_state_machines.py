@@ -209,19 +209,42 @@ class DeliveryTransitionTests(unittest.TestCase):
 
     def test_delivery_lifecycle_contains_distinct_handoff_steps(self):
         edges = (
-            (DeliveryStatus.REQUESTED, DeliveryStatus.SEARCHING),
-            (DeliveryStatus.SEARCHING, DeliveryStatus.COURIER_ASSIGNED),
-            (DeliveryStatus.COURIER_ASSIGNED, DeliveryStatus.COURIER_ARRIVING_PICKUP),
-            (DeliveryStatus.COURIER_ARRIVING_PICKUP, DeliveryStatus.COURIER_ARRIVED_PICKUP),
-            (DeliveryStatus.COURIER_ARRIVED_PICKUP, DeliveryStatus.AWAITING_SENDER_HANDOFF),
-            (DeliveryStatus.AWAITING_SENDER_HANDOFF, DeliveryStatus.PARCEL_PICKED_UP),
-            (DeliveryStatus.PARCEL_PICKED_UP, DeliveryStatus.IN_TRANSIT),
-            (DeliveryStatus.IN_TRANSIT, DeliveryStatus.COURIER_ARRIVED_DROPOFF),
-            (DeliveryStatus.COURIER_ARRIVED_DROPOFF, DeliveryStatus.AWAITING_RECIPIENT),
-            (DeliveryStatus.AWAITING_RECIPIENT, DeliveryStatus.DELIVERED),
+            (DeliveryStatus.REQUESTED, DeliveryStatus.SEARCHING, DeliveryActor.SIMULATION),
+            (DeliveryStatus.SEARCHING, DeliveryStatus.OFFERED, DeliveryActor.SIMULATION),
+            (DeliveryStatus.OFFERED, DeliveryStatus.COUNTERED, DeliveryActor.SIMULATION),
+            (DeliveryStatus.OFFERED, DeliveryStatus.COURIER_ASSIGNED, DeliveryActor.APP),
+            (DeliveryStatus.COUNTERED, DeliveryStatus.COURIER_ASSIGNED, DeliveryActor.APP),
+            (DeliveryStatus.COURIER_ASSIGNED, DeliveryStatus.COURIER_ARRIVING_PICKUP, DeliveryActor.SIMULATION),
+            (DeliveryStatus.COURIER_ARRIVING_PICKUP, DeliveryStatus.COURIER_ARRIVED_PICKUP, DeliveryActor.SIMULATION),
+            (DeliveryStatus.COURIER_ARRIVED_PICKUP, DeliveryStatus.AWAITING_SENDER_HANDOFF, DeliveryActor.SIMULATION),
+            (DeliveryStatus.AWAITING_SENDER_HANDOFF, DeliveryStatus.PARCEL_PICKED_UP, DeliveryActor.SIMULATION),
+            (DeliveryStatus.PARCEL_PICKED_UP, DeliveryStatus.IN_TRANSIT, DeliveryActor.SIMULATION),
+            (DeliveryStatus.IN_TRANSIT, DeliveryStatus.COURIER_ARRIVED_DROPOFF, DeliveryActor.SIMULATION),
+            (DeliveryStatus.COURIER_ARRIVED_DROPOFF, DeliveryStatus.AWAITING_RECIPIENT, DeliveryActor.SIMULATION),
+            (DeliveryStatus.AWAITING_RECIPIENT, DeliveryStatus.DELIVERED, DeliveryActor.SIMULATION),
         )
-        for current, target in edges:
-            validate_delivery_transition(current, target, DeliveryActor.LOCAL_WORKER)
+        for current, target, actor in edges:
+            validate_delivery_transition(current, target, actor)
+
+    def test_the_requester_chooses_the_courier(self):
+        validate_delivery_transition(
+            DeliveryStatus.COUNTERED,
+            DeliveryStatus.COURIER_ASSIGNED,
+            DeliveryActor.APP,
+        )
+        validate_delivery_transition(
+            DeliveryStatus.COUNTERED,
+            DeliveryStatus.OFFERED,
+            DeliveryActor.APP,
+        )
+
+    def test_a_courier_cannot_be_chosen_outside_the_negotiation(self):
+        with self.assertRaises(InvalidDeliveryTransition):
+            validate_delivery_transition(
+                DeliveryStatus.IN_TRANSIT,
+                DeliveryStatus.COURIER_ASSIGNED,
+                DeliveryActor.APP,
+            )
 
     def test_failed_handoff_is_terminal(self):
         validate_delivery_transition(
