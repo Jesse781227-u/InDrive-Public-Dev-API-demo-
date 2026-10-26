@@ -325,3 +325,24 @@ class WordingTests(PortalTestCase):
         self.assertIn("Murtala Muhammed International Airport", body)
         for event in ("ride.requested", "ride.countered", "ride.driver_assigned", "ride.trip_started", "ride.completed"):
             self.assertIn(event, body + self.client.get("/static/portal.js").get_data(as_text=True))
+
+
+class PhoneTests(PortalTestCase):
+    """The demo phone is drawn at iPhone 14 Pro's real proportions."""
+
+    def test_the_phone_has_a_real_status_bar(self):
+        body = self.client.get("/").get_data(as_text=True)
+        for part in ("ios-status", "ios-time", "ios-island", "ios-battery", "ios-home"):
+            self.assertIn(part, body)
+
+    def test_the_phone_uses_iphone_14_pro_measurements(self):
+        css = self.client.get("/static/portal.css").get_data(as_text=True)
+        screen = css[css.index(".iphone__screen {"):]
+        screen = screen[: screen.index("}")]
+        self.assertIn("width: 393px", screen)
+        self.assertIn("height: 852px", screen)
+        self.assertIn("border-radius: 55px", screen)
+        island = css[css.index(".ios-island {"):]
+        island = island[: island.index("}")]
+        self.assertIn("width: 126px", island)
+        self.assertIn("height: 37.33px", island)

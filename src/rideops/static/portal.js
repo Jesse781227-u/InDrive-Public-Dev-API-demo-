@@ -201,19 +201,20 @@
     var car = demo.querySelector("[data-car]");
     var trip = demo.querySelector("[data-trip]");
     var eta = demo.querySelector("[data-eta]");
+    var clock = demo.querySelector("[data-clock]");
 
     var STEPS = [
-      { call: "POST /rides", hook: "→ ride.requested", ms: 4200,
+      { call: "POST /rides", time: "6:42", hook: "→ ride.requested", ms: 4200,
         caption: "1 of 6 · The front desk books an airport pickup and offers ₦14,000." },
-      { call: "GET /rides/{id}/offers", hook: "→ ride.countered", ms: 5600,
+      { call: "GET /rides/{id}/offers", time: "6:44", hook: "→ ride.countered", ms: 5600,
         caption: "2 of 6 · One driver accepts ₦14,000. Two make counter-offers." },
-      { call: "PATCH /rides/{id}", hook: "→ ride.driver_assigned", ms: 3800,
+      { call: "PATCH /rides/{id}", time: "6:47", hook: "→ ride.driver_assigned", ms: 3800,
         caption: "3 of 6 · The front desk chooses Ngozi. The fare is fixed at ₦14,000." },
-      { call: "GET /rides/{id}/driver", hook: "→ ride.driver_arrived", ms: 3400,
+      { call: "GET /rides/{id}/driver", time: "6:58", hook: "→ ride.driver_arrived", ms: 3400,
         caption: "4 of 6 · Ngozi is waiting at Arrivals for the guest." },
-      { call: "GET /rides/{id}/location", hook: "→ ride.trip_started", ms: 5000,
+      { call: "GET /rides/{id}/location", time: "7:05", hook: "→ ride.trip_started", ms: 5000,
         caption: "5 of 6 · The guest is in the car, on the way to the hotel." },
-      { call: "GET /rides/{id}", hook: "→ ride.completed", ms: 4600,
+      { call: "GET /rides/{id}", time: "7:39", hook: "→ ride.completed", ms: 4600,
         caption: "6 of 6 · The guest arrives. ₦14,000 is billed to Room 214." }
     ];
 
@@ -264,6 +265,7 @@
         else dot.removeAttribute("aria-current");
       });
       call.textContent = step.call;
+      if (clock) clock.textContent = step.time;
       hook.textContent = step.hook;
       caption.textContent = step.caption;
       chip.classList.add("is-bump");

@@ -41,9 +41,22 @@
           <span data-demo-hook>→ ride.requested</span>
         </div>
 
-        <div class="phone" role="group" aria-roledescription="demonstration" aria-label="A hotel's own app booking an airport pickup through the API">
-          <div class="phone__screen">
-            <span class="phone__notch" aria-hidden="true"></span>
+        <div class="iphone-wrap">
+        <div class="iphone" role="group" aria-roledescription="demonstration" aria-label="An iPhone running a hotel's own app, booking an airport pickup through the API">
+          <span class="iphone__btn iphone__btn--action" aria-hidden="true"></span>
+          <span class="iphone__btn iphone__btn--up" aria-hidden="true"></span>
+          <span class="iphone__btn iphone__btn--down" aria-hidden="true"></span>
+          <span class="iphone__btn iphone__btn--power" aria-hidden="true"></span>
+          <div class="iphone__screen">
+            <div class="ios-status" aria-hidden="true">
+              <span class="ios-time" data-clock>6:42</span>
+              <span class="ios-island"></span>
+              <span class="ios-icons">
+                <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+                <svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 2.6c2.3 0 4.4.9 6 2.4l1.2-1.2A10.2 10.2 0 0 0 8 .9C5.2.9 2.6 2 .8 3.8L2 5c1.6-1.5 3.7-2.4 6-2.4Z"/><path d="M8 6.1c1.4 0 2.6.5 3.6 1.4l1.2-1.2A7 7 0 0 0 8 4.4c-1.9 0-3.6.7-4.8 1.9l1.2 1.2c1-.9 2.2-1.4 3.6-1.4Z"/><path d="M8 9.6c.5 0 1 .2 1.3.5L8 11.6l-1.3-1.5c.3-.3.8-.5 1.3-.5Z"/></svg>
+                <span class="ios-battery"></span>
+              </span>
+            </div>
             <div class="app-bar">
               <span class="app-bar__logo" aria-hidden="true">P</span>
               <div><strong>The Palmview Hotel</strong><span>Guest transport</span></div>
@@ -57,7 +70,7 @@
                 <div class="app-sub">Booked by the front desk</div>
                 <div class="app-card app-guest">
                   <span class="app-avatar">TB</span>
-                  <div><span class="app-label">Guest</span><b>Mr. Tunde Bakare</b><br><span class="faint">Room 214 · Flight lands 18:40</span></div>
+                  <div><span class="app-label">Guest</span><b>Mr. Tunde Bakare</b><br><span class="faint">Room 214 · Flight lands 6:40 PM</span></div>
                 </div>
                 <div class="app-card app-route">
                   <i></i><div><b>Murtala Muhammed International Airport</b><span>Arrivals, International Terminal</span></div>
@@ -103,6 +116,16 @@
                 <div class="app-card app-driver">
                   <span class="app-avatar">NE</span>
                   <div><b>Ngozi E. ★5.0</b><br><span class="faint">Silver Toyota Camry</span><br><span class="app-plate">KJA 482 PH</span></div>
+                </div>
+                <div class="app-map" aria-hidden="true">
+                  <svg viewBox="0 0 360 200" preserveAspectRatio="xMidYMid slice">
+                    <path d="M0 50h360M0 140h360M70 0v200M190 0v200M300 0v200" stroke="#fff" stroke-width="12"/>
+                    <rect x="210" y="66" width="120" height="58" rx="8" fill="#d9ddd2"/>
+                    <text x="270" y="100" text-anchor="middle" font-size="14" font-weight="700" fill="#5b6b76">Arrivals</text>
+                    <path d="M40 140 H190 V95 H232" fill="none" stroke="#16191c" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 9"/>
+                    <circle cx="40" cy="140" r="12" fill="#16191c"/><circle cx="40" cy="140" r="5" fill="#b4ed00"/>
+                  </svg>
+                  <span class="app-eta">Ngozi · 7 min away</span>
                 </div>
                 <div class="app-card">
                   <span class="app-label">At Arrivals in 7 min</span>
@@ -154,7 +177,7 @@
                   <span class="app-eta" data-eta>Arriving in 34 min</span>
                 </div>
                 <div class="app-card app-route">
-                  <i></i><div><b>Murtala Muhammed Int'l Airport</b><span>Picked up 18:58</span></div>
+                  <i></i><div><b>Murtala Muhammed Int'l Airport</b><span>Picked up 6:58 PM</span></div>
                   <span class="line"></span><span></span>
                   <i class="to"></i><div><b>The Palmview Hotel</b><span>12 Palm Avenue</span></div>
                 </div>
@@ -164,7 +187,7 @@
               <section class="app-screen" data-screen>
                 <div class="app-done" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></div>
                 <div class="app-title app-center">Mr. Bakare has arrived</div>
-                <div class="app-sub app-center">The Palmview Hotel · 19:39</div>
+                <div class="app-sub app-center">The Palmview Hotel · 7:39 PM</div>
                 <div class="app-card app-receipt">
                   <div><span>Driver</span><b>Ngozi E. · Camry</b></div>
                   <div><span>Trip</span><b>41 min</b></div>
@@ -176,7 +199,9 @@
                 <div class="app-button">Rate Ngozi</div>
               </section>
             </div>
+            <span class="ios-home" aria-hidden="true"></span>
           </div>
+        </div>
         </div>
 
         <p class="demo__caption" data-demo-caption>1 of 6 · The front desk books an airport pickup and offers ₦14,000.</p>
