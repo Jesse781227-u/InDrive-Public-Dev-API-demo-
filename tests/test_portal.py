@@ -423,3 +423,30 @@ class EnvFileTests(unittest.TestCase):
                 handle.write("RIDEOPS_T_OFF=1\n")
             self.assertEqual(envfile.load_env_files(directory), [])
         self.assertNotIn("RIDEOPS_T_OFF", os.environ)
+
+
+class RedisUrlTests(unittest.TestCase):
+    """A wrong REDIS_URL is explained, and its password is never printed."""
+
+    def check(self, url):
+        from rideops.config import ConfigurationError, validate_configuration
+
+        with self.assertRaises(ConfigurationError) as caught:
+            validate_configuration({"ENVIRONMENT": "test", "REDIS_URL": url})
+        message = str(caught.exception)
+        self.assertNotIn("s3cret", message)
+        return message
+
+    def test_the_upstash_rest_url_is_recognised(self):
+        self.assertIn("REST URL", self.check("https://eu1-fine-cat-12345.upstash.io"))
+
+    def test_a_redis_cli_command_is_recognised(self):
+        self.assertIn("after -u", self.check("redis-cli --tls -u redis://default:s3cret@x.upstash.io:6379"))
+
+    def test_quotes_are_recognised(self):
+        self.assertIn("quotes", self.check('"rediss://default:s3cret@x.upstash.io:6379"'))
+
+    def test_a_proper_url_passes(self):
+        from rideops.config import validate_configuration
+
+        validate_configuration({"ENVIRONMENT": "test", "REDIS_URL": "rediss://default:s3cret@x.upstash.io:6379"})

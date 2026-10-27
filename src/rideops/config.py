@@ -155,6 +155,28 @@ def current_config() -> dict:
     return Config.from_mapping()
 
 
+def _check_redis_url(url: str) -> None:
+    """Explain a malformed REDIS_URL in words, without echoing it: the value
+    usually carries a password."""
+    if url.startswith(("redis://", "rediss://", "unix://")):
+        return
+    stripped = url.strip().strip("\"'")
+    if stripped.startswith(("redis://", "rediss://")):
+        hint = "it has surrounding spaces or quotes; remove them."
+    elif "redis-cli" in url:
+        hint = "it is a redis-cli command; use only the URL after -u."
+    elif url.startswith(("https://", "http://")):
+        hint = (
+            "it is an HTTP URL, which is Upstash's REST URL. Use the Redis (TCP) URL "
+            "instead: rediss://default:<password>@<endpoint>.upstash.io:6379."
+        )
+    elif not url:
+        hint = "it is empty."
+    else:
+        hint = "it does not start with redis:// or rediss://."
+    raise ConfigurationError(f"REDIS_URL is not a Redis connection URL: {hint}")
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ConfigurationError(message)
@@ -181,6 +203,8 @@ def validate_configuration(settings: Mapping[str, Any]) -> None:
     environment = str(settings.get("ENVIRONMENT", "test"))
     if environment not in {"test", "live"}:
         raise ConfigurationError("APP_ENVIRONMENT must be 'test' or 'live'.")
+    if not settings.get("REDIS_CLIENT"):
+        _check_redis_url(str(settings.get("REDIS_URL", "")))
     if environment != "live":
         return
 
