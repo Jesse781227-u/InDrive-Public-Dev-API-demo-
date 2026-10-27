@@ -5,13 +5,18 @@
 Then open http://localhost:5055/. The preview keeps its data in a SQLite file
 next to this script's project (preview.db, ignored by git), stands in for
 Redis in memory, and runs the simulation's worker in the same process, so
-drivers respond without a second shell. It is for looking at the product,
+drivers respond without a second shell.
+
+If DATABASE_URL points at Postgres (for example the Neon database that
+`neon deploy` writes into .env.local), the preview uses that database
+instead, after applying the migrations to it. It is for looking at the product,
 not for deploying it: a deployment uses PostgreSQL, Redis, and a separate
 worker, as the README describes.
 """
 
 import argparse
 import base64
+import os
 import sys
 import threading
 import time
@@ -47,15 +52,31 @@ def main():
     parser.add_argument("--reset", action="store_true", help="start from an empty database")
     args = parser.parse_args()
 
-    database = ROOT / "preview.db"
-    if args.reset and database.exists():
-        database.unlink()
+    configured = os.environ.get("DATABASE_URL", "")
+    use_postgres = configured.startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
+    if use_postgres:
+        from alembic import command
+        from alembic.config import Config as AlembicConfig
+
+        from rideops.config import normalize_database_url
+
+        database_url = normalize_database_url(configured)
+        migrations = AlembicConfig(str(ROOT / "alembic.ini"))
+        migrations.set_main_option("script_location", str(ROOT / "migrations"))
+        migrations.set_main_option("sqlalchemy.url", database_url)
+        command.upgrade(migrations, "head")
+        print("  Using the Postgres database in DATABASE_URL (migrations applied).")
+    else:
+        database = ROOT / "preview.db"
+        if args.reset and database.exists():
+            database.unlink()
+        database_url = f"sqlite+pysqlite:///{database}"
 
     app = create_app(
         {
-            "DATABASE_URL": f"sqlite+pysqlite:///{database}",
+            "DATABASE_URL": database_url,
             "REDIS_CLIENT": MemoryRedis(),
-            "AUTO_CREATE_SCHEMA": True,
+            "AUTO_CREATE_SCHEMA": not use_postgres,
             "CREDENTIAL_PEPPER": "local-preview-pepper",
             "GUEST_TOKEN_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"g" * 32).decode(),
             "WEBHOOK_SECRET_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"w" * 32).decode(),

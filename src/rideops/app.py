@@ -52,11 +52,13 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
 
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies, x_host=proxies)
 
-    engine: Engine = create_engine(
-        app.config["DATABASE_URL"],
-        pool_pre_ping=True,
-        future=True,
-    )
+    engine_options: dict[str, Any] = {"pool_pre_ping": True, "future": True}
+    if app.config["DATABASE_URL"].startswith("postgresql"):
+        # Serverless Postgres such as Neon suspends when idle and closes its
+        # connections; recycle pooled connections before that, and keep the
+        # pool small so a free plan's connection limit is never reached.
+        engine_options.update(pool_recycle=300, pool_size=5, max_overflow=5)
+    engine: Engine = create_engine(app.config["DATABASE_URL"], **engine_options)
     if engine.dialect.name == "sqlite":
         @event.listens_for(engine, "connect")
         def enable_sqlite_foreign_keys(connection, _record):

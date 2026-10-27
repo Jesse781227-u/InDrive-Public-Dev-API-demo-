@@ -379,3 +379,47 @@ class DeploymentTests(PortalTestCase):
         self.assertEqual(ask("198.51.100.2").status_code, 201)
         self.assertEqual(ask("198.51.100.1").status_code, 429)
         app.extensions["database_engine"].dispose()
+
+
+class EnvFileTests(unittest.TestCase):
+    """The .env.local that `neon deploy` writes is read for local runs, and
+    never overrides a variable that is already set."""
+
+    def test_env_local_is_read_and_real_variables_win(self):
+        import os
+        import tempfile
+
+        from rideops import envfile
+
+        keys = ("RIDEOPS_T_URL", "RIDEOPS_T_KEPT", "RIDEOPS_T_QUOTED")
+        saved_switch = os.environ.pop("RIDEOPS_ENV_FILES", None)
+        try:
+            os.environ["RIDEOPS_T_KEPT"] = "from-the-environment"
+            with tempfile.TemporaryDirectory() as directory:
+                with open(os.path.join(directory, ".env.local"), "w", encoding="utf-8") as handle:
+                    handle.write(
+                        "# written by neon deploy\n"
+                        "RIDEOPS_T_URL=postgresql://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require\n"
+                        "export RIDEOPS_T_KEPT=from-the-file\n"
+                        'RIDEOPS_T_QUOTED="quoted value"\n'
+                    )
+                self.assertEqual(envfile.load_env_files(directory), [".env.local"])
+            self.assertTrue(os.environ["RIDEOPS_T_URL"].endswith("sslmode=require"))
+            self.assertEqual(os.environ["RIDEOPS_T_KEPT"], "from-the-environment")
+            self.assertEqual(os.environ["RIDEOPS_T_QUOTED"], "quoted value")
+        finally:
+            for key in keys:
+                os.environ.pop(key, None)
+            os.environ["RIDEOPS_ENV_FILES"] = saved_switch or "off"
+
+    def test_files_can_be_switched_off(self):
+        import os
+        import tempfile
+
+        from rideops import envfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            with open(os.path.join(directory, ".env.local"), "w", encoding="utf-8") as handle:
+                handle.write("RIDEOPS_T_OFF=1\n")
+            self.assertEqual(envfile.load_env_files(directory), [])
+        self.assertNotIn("RIDEOPS_T_OFF", os.environ)
