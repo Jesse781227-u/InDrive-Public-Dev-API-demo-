@@ -450,3 +450,21 @@ class RedisUrlTests(unittest.TestCase):
         from rideops.config import validate_configuration
 
         validate_configuration({"ENVIRONMENT": "test", "REDIS_URL": "rediss://default:s3cret@x.upstash.io:6379"})
+
+
+class FaviconTests(PortalTestCase):
+    def test_every_page_links_the_green_favicon(self):
+        for path in PORTAL_PAGES + OTHER_PAGES:
+            with self.subTest(path=path):
+                body = self.client.get(path).get_data(as_text=True)
+                self.assertIn('href="/static/brand/favicon.svg"', body)
+                self.assertIn('rel="apple-touch-icon"', body)
+
+    def test_the_icon_files_are_served(self):
+        for path, kind in (("/favicon.ico", "image/"), ("/static/brand/favicon.svg", "image/svg+xml"),
+                           ("/static/brand/favicon-32.png", "image/png"), ("/static/brand/apple-touch-icon.png", "image/png")):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.content_type.startswith(kind), response.content_type)
+                response.close()

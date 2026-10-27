@@ -8,7 +8,7 @@ statement, and so does the sandbox key's response.
 
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, render_template, request
+from flask import Blueprint, current_app, jsonify, render_template, request, send_from_directory
 from redis.exceptions import RedisError
 
 from rideops.concept import CONCEPT_NOTICE, CONCEPT_STATEMENT, PRODUCT_NAME
@@ -134,6 +134,12 @@ def _page(path: str):
 
 for _path in _PAGES:
     portal.add_url_rule(_path, view_func=_page(_path), methods=["GET"])
+
+
+@portal.get("/favicon.ico")
+def favicon():
+    """Browsers ask for /favicon.ico on their own, whatever a page links."""
+    return send_from_directory(current_app.static_folder + "/brand", "favicon.ico", max_age=604800)
 
 
 @portal.get("/developers/event-types")
