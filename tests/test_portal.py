@@ -346,3 +346,36 @@ class PhoneTests(PortalTestCase):
         island = island[: island.index("}")]
         self.assertIn("width: 126px", island)
         self.assertIn("height: 37.33px", island)
+
+
+class SimulationRosterTests(unittest.TestCase):
+    def test_the_same_driver_never_responds_twice_to_one_ride(self):
+        from rideops.providers.simulation import generate_courier_responses, generate_responses
+
+        for n in range(200):
+            drivers = generate_responses(seed=f"ride-{n}", offered_fare_minor=180000, currency="NGN",
+                                         recommended_fare_minor=150000, count=3)
+            self.assertEqual(len({d.driver_label for d in drivers}), 3)
+            couriers = generate_courier_responses(seed=f"delivery-{n}", offered_fare_minor=200000, currency="NGN",
+                                                  recommended_fare_minor=200000, count=3)
+            self.assertEqual(len({c.driver_label for c in couriers}), 3)
+
+
+class DeploymentTests(PortalTestCase):
+    def test_behind_a_proxy_each_caller_has_their_own_key_limit(self):
+        app = build_app(TRUSTED_PROXY_COUNT=1, SANDBOX_KEYS_PER_HOUR=1)
+        client = app.test_client()
+
+        def ask(address):
+            return client.post(
+                "/developers/sandbox-keys",
+                json={"app_name": "Shop", "acknowledge_concept": True},
+                headers={"X-Forwarded-For": address, "X-Forwarded-Proto": "https"},
+            )
+
+        first = ask("198.51.100.1")
+        self.assertEqual(first.status_code, 201)
+        self.assertTrue(first.json["data"]["base_url"].startswith("https://"))
+        self.assertEqual(ask("198.51.100.2").status_code, 201)
+        self.assertEqual(ask("198.51.100.1").status_code, 429)
+        app.extensions["database_engine"].dispose()

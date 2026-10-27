@@ -44,6 +44,13 @@ def create_app(overrides: dict[str, Any] | None = None) -> Flask:
     app = Flask(__name__)
     app.config.update(Config.from_mapping(overrides))
     validate_configuration(app.config)
+    proxies = int(app.config.get("TRUSTED_PROXY_COUNT", 0))
+    if proxies:
+        # Behind a hosting platform's proxy, the caller's address and scheme
+        # arrive in X-Forwarded-* headers. Trust exactly that many hops.
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies, x_host=proxies)
 
     engine: Engine = create_engine(
         app.config["DATABASE_URL"],

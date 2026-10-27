@@ -95,11 +95,10 @@ def generate_courier_responses(
     accepts the offer instead.
     """
     rng = seeded_random(f"{seed}:couriers")
+    order = _roster_order(f"{seed}:couriers", len(COURIER_ROSTER))
     responses: list[SimulatedResponse] = []
     for index in range(count):
-        label, rating, vehicle, vehicle_class = COURIER_ROSTER[
-            rng.randrange(len(COURIER_ROSTER))
-        ]
+        label, rating, vehicle, vehicle_class = COURIER_ROSTER[order[index % len(order)]]
         spread = COUNTER_SPREAD[rng.randrange(len(COUNTER_SPREAD))]
         asked = int(round(offered_fare_minor * spread))
         if asked <= offered_fare_minor:
@@ -191,10 +190,19 @@ class SimulatedResponse:
     distance_meters: int
 
 
+def _roster_order(seed: str, size: int) -> list[int]:
+    """A reproducible order of a roster for one ride, so that the drivers
+    (or couriers) who respond to it are different people."""
+    order = list(range(size))
+    seeded_random(f"{seed}:roster").shuffle(order)
+    return order
+
+
 def pick_driver(seed: str, index: int) -> SimulatedDriver:
-    """Choose a driver for the nth response of a ride."""
-    rng = seeded_random(f"{seed}:driver:{index}")
-    label, rating, vehicle, vehicle_class = DRIVER_ROSTER[rng.randrange(len(DRIVER_ROSTER))]
+    """Choose a driver for the nth response of a ride. No driver responds
+    twice to the same ride while the roster has someone new."""
+    order = _roster_order(seed, len(DRIVER_ROSTER))
+    label, rating, vehicle, vehicle_class = DRIVER_ROSTER[order[index % len(order)]]
     return SimulatedDriver(
         label=label,
         rating=rating,

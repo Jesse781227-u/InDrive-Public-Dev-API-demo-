@@ -1,0 +1,55 @@
+# Render blueprint: the whole product as one free web service.
+#
+# The website, the API, and the simulation's worker run in one process
+# (RUN_WORKER_IN_PROCESS), because Render's free plan has no background
+# workers. The database is Neon's free Postgres and Redis is Upstash's free
+# Redis; their connection strings are entered in Render's dashboard when the
+# blueprint is applied. See docs/deploy.md.
+services:
+  - type: web
+    name: indrive-open-api-nigeria
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: pip install .
+    # Migrations run on every start; they are versioned, so this is a no-op
+    # when the schema is current. One gunicorn worker process, so there is
+    # one simulation worker thread.
+    startCommand: >-
+      python -m flask --app rideops:create_app db-upgrade &&
+      gunicorn 'rideops.wsgi:app' --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 60
+    healthCheckPath: /health/live
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      # Every ride, driver, and price is simulated, so the deployment is a
+      # sandbox: the "test" environment, with test keys.
+      - key: APP_ENVIRONMENT
+        value: test
+      - key: RUN_WORKER_IN_PROCESS
+        value: "true"
+      # Render puts one proxy in front of the service.
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CREDENTIAL_PEPPER
+        generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true
+      # 32 random bytes, base64url: generate with
+      #   python -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+      - key: GUEST_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: WEBHOOK_SECRET_ENCRYPTION_KEY
+        sync: false
+      - key: SANDBOX_KEYS_ENABLED
+        value: "true"
+      - key: SANDBOX_KEYS_PER_HOUR
+        value: "5"
+      # Leave empty to let anyone open the console, or set a token to require it.
+      - key: CONSOLE_ACCESS_TOKEN
+        sync: false

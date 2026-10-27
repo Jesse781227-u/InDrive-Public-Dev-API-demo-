@@ -61,6 +61,10 @@ class Config:
     DRIVER_LOCATION_FUTURE_SKEW_SECONDS = int(os.getenv("DRIVER_LOCATION_FUTURE_SKEW_SECONDS", "30"))
     DRIVER_LOCATION_MAX_ACCURACY_METERS = float(os.getenv("DRIVER_LOCATION_MAX_ACCURACY_METERS", "500"))
     METRICS_TOKEN = os.getenv("METRICS_TOKEN", "")
+    # How many proxies sit in front of the service (1 on Render). Their
+    # X-Forwarded-For and X-Forwarded-Proto headers are then trusted for the
+    # caller's address and scheme. 0 trusts none.
+    TRUSTED_PROXY_COUNT = env_int("TRUSTED_PROXY_COUNT", 0)
     METRICS_WINDOW_SECONDS = int(os.getenv("METRICS_WINDOW_SECONDS", "3600"))
     TESTING = False
 

@@ -236,6 +236,12 @@ Then open **http://localhost:5055/**. The preview needs no PostgreSQL or
 Redis: it keeps its data in `preview.db`, and the simulated drivers respond
 on their own. Add `--reset` to start from an empty database.
 
+## Putting it online for free
+
+One free Render web service runs the portal, the API, and the simulation,
+with a free Neon database and a free Upstash Redis. `render.yaml` describes
+the service; [`docs/deploy.md`](docs/deploy.md) is the step-by-step guide.
+
 ## Running it
 
 Requires Python 3.11 or later, PostgreSQL 15+, and Redis.
