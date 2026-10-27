@@ -12,6 +12,12 @@ two would not process the same job twice.
 
 from __future__ import annotations
 
+# Load the IDNA codec now, in the main thread. Hostname lookups (the
+# database's, for one) need it, and Python loads it on first use. If the
+# worker thread and a request thread both use it for the first time at once,
+# one of them can see it half-loaded, and Python then caches the failure:
+# every request after that fails with "unknown encoding: idna".
+import encodings.idna  # noqa: F401
 import logging
 import threading
 import time
@@ -48,6 +54,15 @@ def _supervise_worker(flask_app) -> None:
             pause = 2.0
 
 
-if env_flag("RUN_WORKER_IN_PROCESS", False):
+def _start_worker() -> None:
     threading.Thread(target=_supervise_worker, args=(app,), name="rideops-worker", daemon=True).start()
     logger.info("The durable worker is running inside the web process.")
+
+
+if env_flag("RUN_WORKER_IN_PROCESS", False):
+    # Started a moment after this module has finished importing: a thread
+    # that does work while its own module is still being imported can trip
+    # over imports in flight.
+    _timer = threading.Timer(2.0, _start_worker)
+    _timer.daemon = True
+    _timer.start()
