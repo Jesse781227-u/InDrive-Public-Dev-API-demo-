@@ -59,3 +59,6 @@ dump.rdb
 
 # Local scratch work
 tmp/
+
+# Database dumps and logs on the deployment server
+deploy/backups/

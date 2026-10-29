@@ -7,7 +7,7 @@
 # blueprint is applied. See docs/deploy.md.
 services:
   - type: web
-    name: indrive-open-api-nigeria
+    name: dev-portal-indrive
     runtime: python
     plan: free
     branch: main

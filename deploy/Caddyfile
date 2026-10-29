@@ -1,0 +1,6 @@
+# SITE_ADDRESS is a hostname that points at the server, such as
+# 203-0-113-7.sslip.io. Caddy fetches and renews its certificate itself.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	reverse_proxy web:8000
+}

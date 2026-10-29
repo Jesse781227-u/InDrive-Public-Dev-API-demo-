@@ -1,0 +1,91 @@
+# The whole product on one server: the website and API, the worker, Postgres,
+# Redis, and Caddy in front for HTTPS. Secrets come from deploy/.env on the
+# server, which is never committed. See docs/deploy.md.
+name: rideops
+
+x-app: &app
+  build: ..
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://rideops:${POSTGRES_PASSWORD}@postgres:5432/rideops
+    REDIS_URL: redis://redis:6379/0
+    RUN_WORKER_IN_PROCESS: "false"
+    # Caddy is the one proxy in front of the web service.
+    TRUSTED_PROXY_COUNT: "1"
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  web:
+    <<: *app
+    # Migrations run on every start; they are versioned, so this is a no-op
+    # when the schema is current.
+    command: >-
+      sh -c "python -m flask --app rideops:create_app db-upgrade &&
+      exec gunicorn rideops.wsgi:app --bind 0.0.0.0:8000 --workers 2 --threads 8 --timeout 60"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/live')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "flask", "--app", "rideops:create_app", "worker"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rideops
+      POSTGRES_USER: rideops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rideops -d rideops"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - web
+
+volumes:
+  postgres-data:
+  redis-data:
+  caddy-data:
+  caddy-config:
